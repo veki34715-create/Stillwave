@@ -38,8 +38,14 @@ with sync_playwright() as pw:
             p = ctx.pages[0] if ctx.pages else ctx.wait_for_event("page", timeout=45000)
             p.wait_for_selector(".hero", timeout=65000)
             print("Loaded", p.title(), p.locator(".art").count(), flush=True)
+            p.on("pageerror", lambda e: print(e))
+            p.locator(".signin").click()
+            p.get_by_label("Username").wait_for()
+            p.locator('[aria-label="Close"]').click()
+            start = time.monotonic()
             p.locator('[aria-label="Play song"]').click()
             p.wait_for_selector('[aria-label="Pause"]', timeout=150000)
+            print("Click to playing", time.monotonic() - start, flush=True)
             time.sleep(2)
             assert p.locator("audio").evaluate("a=>a.currentTime") > 0
             print("Playing", p.locator(".now .title").inner_text(), flush=True)
@@ -47,6 +53,24 @@ with sync_playwright() as pw:
             p.wait_for_selector(".lines button", timeout=30000)
             p.wait_for_selector(".sung", timeout=160000)
             print("Word sync", p.locator(".lines button").count(), flush=True)
+            p.locator('[aria-label="Close"]').click()
+            p.locator("audio").evaluate("a=>a.currentTime=a.duration-0.7")
+            p.locator(".now .title", has_text="BIRDS").wait_for(timeout=15000)
+            p.wait_for_selector('[aria-label="Pause"]', timeout=90000)
+            time.sleep(1)
+            assert p.locator("audio").evaluate("a=>a.currentTime") > 0
+            print(
+                "Automatic transition",
+                p.locator(".now .title").inner_text(),
+                flush=True,
+            )
+            p.get_by_text("Import playlist", exact=True).click()
+            p.get_by_label("Playlist link").fill(
+                "https://soundcloud.com/the-concept-band/sets/the-royal-concept-ep"
+            )
+            p.get_by_text("Find songs").click()
+            p.wait_for_selector(".match>button", timeout=45000)
+            print("Import rows", p.locator(".match").count(), flush=True)
             p.close()
             proc.wait(timeout=12)
         finally:

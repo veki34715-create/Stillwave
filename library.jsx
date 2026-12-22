@@ -1,0 +1,253 @@
+import React, { useState, useEffect, useRef } from "react";
+import { X, Plus, Check, Search } from "lucide-react";
+
+export function Cover({ item }) {
+  const [step, set] = useState(0);
+  const urls = [
+    item.img,
+    item.id?.length === 11
+      ? "https://i.ytimg.com/vi/" + item.id + "/hqdefault.jpg"
+      : null,
+    "/cover.svg",
+  ].filter(Boolean);
+  useEffect(() => set(0), [item.id, item.img]);
+  return (
+    <img
+      alt=""
+      src={urls[Math.min(step, urls.length - 1)]}
+      onError={() => {
+        if (step < urls.length - 1) set(step + 1);
+      }}
+    />
+  );
+}
+async function post(name, data, signal) {
+  const res = await fetch("/api/" + name, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+    signal,
+  });
+  if (!res.ok)
+    throw Error(
+      "Use a full public Spotify, Apple Music or SoundCloud playlist URL. Private or unavailable playlists can’t be read.",
+    );
+  return res.json();
+}
+export function ImportList({ close, save }) {
+  const [url, setUrl] = useState(""),
+    [name, title] = useState(""),
+    [items, set] = useState([]),
+    [status, message] = useState(""),
+    [busy, loading] = useState(false),
+    [filter, toggle] = useState(false);
+  const ctrl = useRef(new AbortController());
+  useEffect(() => () => ctrl.current.abort(), []);
+  function update(i, patch) {
+    set((prev) => prev.map((r, j) => (i === j ? { ...r, ...patch } : r)));
+  }
+  async function match(t, i) {
+    update(i, { searching: true });
+    try {
+      const d = await post("match", t, ctrl.current.signal);
+      update(i, {
+        ...d,
+        pick: d.exact ? d.options[0] : null,
+        searching: false,
+        failed: false,
+      });
+    } catch {
+      update(i, { options: [], failed: true, searching: false });
+    }
+  }
+  async function load(e) {
+    e.preventDefault();
+    loading(true);
+    message("");
+    try {
+      const d = await post("import", { url: url.trim() }, ctrl.current.signal);
+      title(d.name);
+      set(d.tracks.map((t) => ({ t, searching: true })));
+      let pos = 0;
+      async function worker() {
+        while (pos < d.tracks.length && !ctrl.current.signal.aborted) {
+          let i = pos++;
+          await match(d.tracks[i], i);
+        }
+      }
+      await Promise.all([worker(), worker(), worker()]);
+    } catch (e) {
+      message(e.message);
+    } finally {
+      loading(false);
+    }
+  }
+  const selected = items.filter((x) => x.pick);
+  const pending = items.filter((x) => x.searching).length;
+  return (
+    <div className="veil">
+      <div className="importer" role="dialog" aria-label="Import playlist">
+        <header>
+          <h2>Import playlist</h2>
+          <button aria-label="Close import" onClick={close}>
+            <X />
+          </button>
+        </header>
+        {!items.length ? (
+          <>
+            <p>
+              Paste a public playlist link from Spotify, Apple Music or
+              SoundCloud.
+            </p>
+            <form onSubmit={load}>
+              <input
+                aria-label="Playlist link"
+                type="url"
+                required
+                value={url}
+                placeholder="https://…"
+                onChange={(e) => setUrl(e.target.value)}
+              />
+              <button className="primary" disabled={busy}>
+                {busy ? "Reading…" : "Find songs"}
+              </button>
+            </form>
+            {status && <p role="alert">{status}</p>}
+          </>
+        ) : (
+          <>
+            <input
+              aria-label="Playlist name"
+              value={name}
+              onChange={(e) => title(e.target.value)}
+            />
+            <p>
+              {items.length} songs visible on the public page ·{" "}
+              {selected.length} selected · {pending} checking
+            </p>
+            <progress max={items.length} value={items.length - pending} />
+            <button className="link" onClick={() => toggle(!filter)}>
+              {filter ? "Show all songs" : "Review uncertain matches"}
+            </button>
+            <div className="matches">
+              {items.map(
+                ({ t, pick, options, searching, exact, failed, query }, i) =>
+                  filter && exact ? null : (
+                    <div className="match" key={i}>
+                      <strong>
+                        {i + 1}. {t.title} · {t.artist}
+                      </strong>
+                      {searching ? (
+                        <small>Checking…</small>
+                      ) : (
+                        <>
+                          <small>
+                            {failed
+                              ? "Search failed. Try again."
+                              : exact
+                                ? "Matched"
+                                : pick
+                                  ? "Substitute selected"
+                                  : options.length
+                                    ? "No exact match. Choose a similar song or leave it out."
+                                    : "No match. Search for another song or leave it out."}
+                          </small>
+                          {(exact ? options.slice(0, 1) : options).map((o) => (
+                            <button
+                              key={o.id}
+                              data-active={pick === o}
+                              onClick={() =>
+                                update(i, { pick: pick === o ? null : o })
+                              }
+                            >
+                              <Cover item={o} />
+                              <span>
+                                {o.name} ·{" "}
+                                {o.artists.map((a) => a.name).join(", ")}
+                              </span>
+                              {o.duration}
+                              {pick === o ? <Check /> : <Plus />}
+                            </button>
+                          ))}
+                          {!exact && (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                match(
+                                  { title: query || t.title, artist: "" },
+                                  i,
+                                );
+                              }}
+                            >
+                              <input
+                                placeholder="Search for a substitute"
+                                value={query ?? ""}
+                                onChange={(e) =>
+                                  update(i, { query: e.target.value })
+                                }
+                              />
+                              <button aria-label="Search alternative">
+                                <Search />
+                              </button>
+                            </form>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  ),
+              )}
+            </div>
+            <div className="actions">
+              <button
+                className="primary"
+                disabled={!selected.length || pending > 0 || !name.trim()}
+                onClick={() =>
+                  save({
+                    id: crypto.randomUUID(),
+                    name: name.trim(),
+                    songs: selected.map((x) => x.pick),
+                  })
+                }
+              >
+                Import {selected.length} songs
+              </button>
+              <button onClick={close}>Cancel</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+export function NewList({ close, save }) {
+  const [name, set] = useState("");
+  return (
+    <div className="veil">
+      <div className="importer">
+        <header>
+          <h2>New playlist</h2>
+          <button onClick={close} aria-label="Close">
+            <X />
+          </button>
+        </header>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim()) save(name.trim());
+          }}
+        >
+          <input
+            autoFocus
+            placeholder="Playlist name"
+            value={name}
+            onChange={(e) => set(e.target.value)}
+            maxLength={100}
+          />
+          <button className="primary" disabled={!name.trim()}>
+            Create
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

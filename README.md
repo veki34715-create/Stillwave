@@ -2,24 +2,32 @@
 
 [Download for Windows x64](https://github.com/veki34715-create/Stillwave/releases/latest) · [MIT license](LICENSE) · [Report an issue](https://github.com/veki34715-create/Stillwave/issues)
 
-Stillwave is a desktop music player with no ads, subscription or account setup. Search YouTube Music, explore an artist's discography, save playlists and follow lyrics as you listen.
+Stillwave is a desktop music player with no ads or subscription and optional cloud accounts. Search YouTube Music, explore an artist's discography, save playlists and follow lyrics as you listen.
 
 ![Stillwave home screen](docs/home.png)
 
 ## Install on Windows
 
-1. Download the x64 setup executable from [Releases](https://github.com/veki34715-create/Stillwave/releases).
-2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS.txt file.
+Choose a dedicated installation directory separate from source code and personal files. To run without installing, extract the portable ZIP to a new folder and launch Stillwave.exe. It stores data in your Windows profile.
 
-       Get-FileHash .\Stillwave-Setup-1.0.0-x64.exe -Algorithm SHA256
+1. Download the x64 setup executable from [Releases](https://github.com/veki34715-create/Stillwave/releases).
+2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.1.0.txt file.
+
+       Get-FileHash .\Stillwave-Setup-1.1.0-x64.exe -Algorithm SHA256
 
 3. Open Stillwave from the Start menu. An internet connection is required. The installer bundles Electron, Python, Node.js, yt-dlp and audio decoding libraries. No separate development tools are needed.
 
+## Accounts and playlist imports
+
+Open **Sign in → Create account**. Use a unique username of 3–30 letters, numbers or underscores and a password of 10–70 characters. Store it safely. There is no email recovery. Sign in on a second device with the same username and password. **Settings → Copy guest library** adds guest items to the current account without removing the originals.
+
+Choose **Import playlist** in the sidebar. Paste a public Spotify, Apple Music or SoundCloud playlist link. The app searches YouTube Music for each visible track and checks the title, artist and duration when available. Choose **Review uncertain matches** to select substitutes or search for a different version. Only selected songs are imported, in source order. The resulting playlist is a snapshot. Private playlists, some shortened links and tracks omitted from public previews may be unavailable. Check the visible track count before importing.
+
 ## Desktop data and privacy
 
-Library data is local to your desktop profile. It does not sync with the browser edition. The desktop app starts a private service on 127.0.0.1 port 48723 and stops it when the window closes. If startup fails, check that port and the service.log file under %APPDATA%\Stillwave.
+Guest data stays in the current profile. Signed-in libraries sync through Supabase, including likes, listening history, saved albums, followed artists and playlists. Account data is cached locally per user, including after sign-out. Use separate Windows profiles on shared computers. A signed-in client checks for changes when focused and every 20 seconds. Audio files and the alignment model stay on device. The desktop app starts a private service on 127.0.0.1 port 48723 and stops it when the window closes. If startup fails, check that port and the service.log file under %APPDATA%\Stillwave.
 
-Tracks are prepared on demand. A first play may take several seconds. The desktop edition uses WebM audio and PyAV for local decoding. Close Stillwave before clearing %APPDATA%\Stillwave\music-cache. Clearing this folder removes cached audio, metadata, lyrics and the alignment model while keeping your library.
+Stillwave resolves likely selections in advance and buffers the next track during normal queue playback. A new play can still take several seconds when the provider delays access to audio. The desktop edition uses WebM audio and PyAV for local decoding. Close Stillwave before clearing %APPDATA%\Stillwave\music-cache. Clearing this folder removes cached audio, metadata, lyrics and the alignment model while keeping your library.
 
 ## Build the Windows app
 
@@ -29,8 +37,11 @@ Use a fresh checkout on Windows x64 with Python 3.14 x64, Node.js 24 x64, npm an
 
 The script installs locked JavaScript dependencies, builds the React client, verifies the embedded Python archive, installs the music service and builds the NSIS installer in release. The unpacked app is in release/win-unpacked. For a live desktop test, close the app first, install Playwright with python -m pip install playwright and run python test_desktop.py. This test uses an isolated profile, restricts PATH to Windows system directories, and checks playback and lyric highlighting.
 
-## Run the browser edition from source
+## Hosting your own account service
 
+For an independent deployment use a dedicated Supabase project, run [schema.sql](schema.sql) once and configure username-based signup with email confirmation disabled. The client maps usernames to synthetic addresses under accounts.stillwave.invalid. No mailbox is involved. Replace the project URL and publishable key in cloud.jsx and the matching connect-src origin in server.py. Never bundle a service-role key. The database enforces ownership through row-level security and limits each library section to 4 MiB.
+
+## Run the browser edition from source
 
 Install Python 3.14, Node.js 24 with npm, and FFmpeg including ffprobe. Ensure all are on PATH. On Windows double-click Stillwave.cmd. It creates a virtual environment and builds the client on first use. Leave the server window open and visit http://127.0.0.1:8787 in Edge or Chrome. Stop the server with Ctrl+C.
 
@@ -49,19 +60,18 @@ Rebuild after editing the client. The app serves dist through FastAPI. Use npm s
 
 Press / to search, then Enter. Click a cover to play or an artist name to open the profile. Use the three dots to add to queue, view an album, or toggle playlist membership. The microphone opens lyrics. Click a line to seek. Space toggles playback when focus is outside a button or input. Escape closes overlays.
 
-The home selection and three editable starter playlists are curated. Likes, follows, saved albums, playlists, recent plays, volume and theme live in the current profile's local storage for this origin. There is no cross-device sync.
+The home selection and three editable starter playlists are curated. Likes, follows, saved albums, playlists, recent plays, volume and theme live in the current profile's local storage for this origin. Volume and theme remain device preferences.
 
 ## Providers and limitations
 
 - ytmusicapi supplies search, artwork, artist profiles and discographies. Missing photos, metadata, region restrictions and unavailable tracks depend on the provider. Searches and media requests go to external services.
-- yt-dlp with Node and FFmpeg prepares the selected recording before playback. First play can take time. Cancel stops waiting for playback but an in-progress cache job can finish. Older audio files are eligible for cleanup after 24 hours on a subsequent download. Stop the app and delete .cache to clear local metadata, audio, model and lyric files. If extraction breaks, check the installed yt-dlp version and upstream status.
+- yt-dlp with Node prepares the selected audio. The player starts as bytes arrive. First play can take time. Cancel stops waiting for playback but an in-progress cache job can finish. Older audio files are eligible for cleanup after 24 hours on a subsequent download. Stop the app and delete .cache to clear local metadata, audio, model and lyric files. If extraction breaks, check the installed yt-dlp version and upstream status.
 - LRCLIB receives track and artist names. Stillwave selects synced results within five seconds of the audio duration. English-looking tracks under 15 minutes use a local CTC alignment pass with the quantized Xenova/wav2vec2-base-960h ONNX model from Hugging Face (about 95 MB on first use, SHA-256 checked). FFmpeg decodes mono 16 kHz audio. The algorithm matches the lyric spelling to acoustic scores in each line. Timestamps are estimates. Vocals, instrumental sections, alternate recordings and inaccurate line times can produce errors. Other tracks or skipped lines use line timing when available. No timed result means lyrics are unavailable.
-- The player is independent of Spotify, Apple and YouTube. No public hosting, redistribution service or catalog rights are included.
+- The player is independent of Spotify, Apple, SoundCloud and YouTube. No public hosting, redistribution service or catalog rights are included.
 
 ## Checks
 
-Run python -m unittest test_timing with the virtual environment active. For the live smoke test, install playwright in the same environment, have Edge installed and start the server, then run python test_ui.py. It uses a fresh browser context, plays a real track, and writes desktop, mobile and artist screenshots. Provider changes can affect this test.
-
+Run python -m unittest test_imports test_timing with the virtual environment active. For the live smoke test, install playwright in the same environment, have Edge installed and start the server, then run python test_ui.py. It uses a fresh browser context, plays a real track, and writes desktop, mobile and artist screenshots. Provider changes can affect this test.
 
 ## Contributing
 

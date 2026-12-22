@@ -1,3 +1,5 @@
+import { Account, Root, useLibrary } from "./cloud.jsx";
+import { Cover, ImportList, NewList } from "./library.jsx";
 import React, {
   useState as state,
   useEffect as effect,
@@ -40,6 +42,7 @@ import {
   ListPlus,
   Menu,
   Settings2,
+  Import,
 } from "lucide-react";
 import "@fontsource-variable/manrope";
 import "./style.css";
@@ -50,6 +53,21 @@ const get = async (path) => {
   return r.json();
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const warm = (t, buffer = false) => {
+  if (t?.id)
+    fetch("/api/" + (buffer ? "next/" : "warm/") + t.id).catch(() => {});
+};
+let intent;
+function anticipate(t) {
+  return {
+    onMouseEnter: () => {
+      clearTimeout(intent);
+      intent = setTimeout(() => warm(t), 170);
+    },
+    onMouseLeave: () => clearTimeout(intent),
+    onFocus: () => warm(t),
+  };
+}
 const fmt = (n) =>
   Math.floor((n || 0) / 60) +
   ":" +
@@ -110,7 +128,10 @@ function Rail({ title, children }) {
     </section>
   );
 }
-function App() {
+function App({ user }) {
+  const { field, status, copyGuest } = useLibrary(user);
+  const [importing, importOpen] = state(false),
+    [creating, create] = state(null);
   const [expanded, expand] = state(false);
   const [home, setHome] = state({ songs: [], artists: [] }),
     [page, setPage] = state(
@@ -123,11 +144,11 @@ function App() {
     [query, setQ] = state(""),
     [slide, setSlide] = state(0),
     [mobile, setMobile] = state(false);
-  const [likes, like] = saved("liked", []),
-    [recent, remember] = saved("recent", []),
-    [following, follow] = saved("following", []),
-    [albums, save] = saved("albums", []),
-    [lists, edit] = saved("lists", null),
+  const [likes, like] = field("liked"),
+    [recent, remember] = field("recent"),
+    [following, follow] = field("following"),
+    [albums, save] = field("albums"),
+    [lists, edit] = field("lists"),
     [dark, theme] = saved("dark", false),
     [vol, volume] = saved("vol", 0.72);
   const [queue, setQueue] = state([]),
@@ -179,19 +200,21 @@ function App() {
         setHome(d);
         if (!lists)
           edit(
-            ["Late Night Drive", "Slow Mornings", "In Rotation"].map(
-              (name, i) => ({
-                name,
-                id: String(i),
-                songs: [
-                  [0, 4, 10, 7],
-                  [2, 3, 8, 9],
-                  [5, 1, 6, 11],
-                ][i]
-                  .map((j) => d.songs[j])
-                  .filter(Boolean),
-              }),
-            ),
+            (prev) =>
+              prev ??
+              ["Late Night Drive", "Slow Mornings", "In Rotation"].map(
+                (name, i) => ({
+                  name,
+                  id: String(i),
+                  songs: [
+                    [0, 4, 10, 7],
+                    [2, 3, 8, 9],
+                    [5, 1, 6, 11],
+                  ][i]
+                    .map((j) => d.songs[j])
+                    .filter(Boolean),
+                }),
+              ),
           );
       })
       .catch(() =>
@@ -223,7 +246,54 @@ function App() {
   effect(() => {
     audio.current.volume = vol;
   }, [vol]);
-  async function start(q, n = 0) {
+  const visible =
+    data?.songs ||
+    playlist?.songs ||
+    (page === "Liked Songs"
+      ? likes
+      : page === "Recently Played"
+        ? recent
+        : page === "Home"
+          ? home.songs
+          : null);
+  effect(() => {
+    if (!visible?.length) return;
+    const a = setTimeout(() => {
+      warm(visible[0]);
+      warm(visible[1]);
+    }, 200);
+    const c = setTimeout(() => {
+      warm(visible[4]);
+      warm(visible[5]);
+    }, 7800);
+    const b = setTimeout(() => {
+      warm(visible[2]);
+      warm(visible[3]);
+    }, 3900);
+    return () => {
+      clearTimeout(a);
+      clearTimeout(b);
+      clearTimeout(c);
+    };
+  }, [visible?.[0]?.id, page]);
+  effect(() => {
+    if (!playing || shuffle || repeat === 2) return;
+    const next = queue[idx + 1] || (repeat ? queue[0] : null);
+    const n = setTimeout(() => warm(next, true), 400);
+    return () => clearTimeout(n);
+  }, [playing, idx, queue, shuffle, repeat]);
+  effect(() => {
+    if (page !== "Home" || !featured?.id) return;
+    const handle = setTimeout(
+      () =>
+        get("detail/artist/" + featured.id)
+          .then((result) => warm(result.songs[0]))
+          .catch(() => {}),
+      3300,
+    );
+    return () => clearTimeout(handle);
+  }, [page, featured?.id]);
+  async function start(q, n = 0, auto = false) {
     if (!q.length) {
       toast("No available songs");
       return;
@@ -238,19 +308,19 @@ function App() {
     length(0);
     loading(true);
     setLyrics(null);
+    play(false);
     setQueue(q);
     index(n);
     try {
-      while (!(await get("prepare/" + t.id)).ready) {
-        if (seq !== serial.current) return;
-        await wait(700);
-      }
-      if (seq !== serial.current) return;
       a.src = "/api/audio/" + t.id;
       await a.play();
     } catch {
-      if (seq === serial.current)
-        toast("Couldn’t play this track. Try another song or retry.");
+      if (seq === serial.current) {
+        if (auto && n + 1 < q.length) {
+          toast("Track unavailable. Playing the next song.");
+          start(q, n + 1, true);
+        } else toast("Couldn’t play this track. Try another song or retry.");
+      }
     } finally {
       if (seq === serial.current) loading(false);
     }
@@ -259,6 +329,9 @@ function App() {
     const a = audio.current;
     if (busy) {
       serial.current++;
+      a.pause();
+      a.removeAttribute("src");
+      a.load();
       loading(false);
       return;
     }
@@ -279,7 +352,7 @@ function App() {
     if (shuffle && d > 0 && q.length > 1)
       n = (idx + 1 + Math.floor(Math.random() * (q.length - 1))) % q.length;
     if (auto && n >= q.length && !repeat) return;
-    start(q, (n + q.length) % q.length);
+    start(q, (n + q.length) % q.length, auto);
   }
   function seek(n) {
     if (duration) {
@@ -314,11 +387,13 @@ function App() {
   effect(() => {
     const key = (e) => {
       if (e.key === "Escape") {
+        importOpen(false);
+        create(null);
         options(null);
         show("");
         setMobile(false);
       }
-      if (e.target.tagName === "INPUT") return;
+      if (e.target.tagName === "INPUT" || creating || importing) return;
       if (e.key === " " && e.target.tagName !== "BUTTON") {
         e.preventDefault();
         toggle();
@@ -344,7 +419,12 @@ function App() {
         ?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [activeLine, panel]);
   function addList(t) {
-    let name = prompt("Playlist name")?.trim();
+    create({ t });
+    options(null);
+  }
+  function finishList(name) {
+    const { t } = creating;
+    create(null);
     if (!name) return;
     const l = { id: Date.now().toString(), name, songs: t ? [t] : [] };
     edit([...(lists || []), l]);
@@ -396,8 +476,13 @@ function App() {
             }
           }}
         >
-          <button className="art" onClick={open} aria-label={t.name}>
-            <img src={t.img} alt="" />
+          <button
+            className="art"
+            {...(type === "song" ? anticipate(t) : {})}
+            onClick={open}
+            aria-label={t.name}
+          >
+            <Cover item={t} />
             {type !== "artist" && (
               <span>
                 <Play fill="currentColor" />
@@ -424,6 +509,7 @@ function App() {
       arr.map((t, i) => (
         <div
           className="row"
+          {...anticipate(t)}
           key={t.id + i}
           data-active={q ? idx === i : t.id === track?.id && playing}
         >
@@ -431,7 +517,7 @@ function App() {
             {playing && track.id === t.id ? <AudioLines /> : i + 1}
           </button>
           <button onClick={() => start(arr, i)}>
-            <img src={t.img} />
+            <Cover item={t} />
           </button>
           <div className="info">
             <button className="title" onClick={() => start(arr, i)}>
@@ -493,10 +579,16 @@ function App() {
                 <button
                   className="primary"
                   onClick={async () => {
+                    const token = ++serial.current;
                     try {
+                      loading(true);
                       let d = await get("detail/artist/" + featured.id);
+                      if (serial.current !== token) return;
+                      loading(false);
                       start(d.songs);
                     } catch {
+                      if (serial.current !== token) return;
+                      loading(false);
                       toast("Artist unavailable");
                     }
                   }}
@@ -613,7 +705,7 @@ function App() {
       return (
         <>
           <div className="profile">
-            <img src={data.img} />
+            <Cover item={data} />
             <div>
               <label>Artist</label>
               <h1>{data.name}</h1>
@@ -663,7 +755,7 @@ function App() {
       return (
         <>
           <div className="profile album">
-            <img src={data.img} />
+            <Cover item={data} />
             <div>
               <label>Album · {data.sub}</label>
               <h1>{data.name}</h1>
@@ -721,6 +813,15 @@ function App() {
           Playlists
           <B label="Create playlist" i={Plus} onClick={() => addList()} />
         </label>
+        <B
+          i={Import}
+          onClick={() => {
+            setMobile(false);
+            importOpen(true);
+          }}
+        >
+          Import playlist
+        </B>
         {lists?.map((l, i) => (
           <B
             key={l.id}
@@ -728,13 +829,19 @@ function App() {
             onClick={() => go("list/" + l.id)}
           >
             <span className={"tile c" + (i % 4)}>
-              {l.songs[0] ? <img src={l.songs[0].img} /> : <Music2 />}
+              {l.songs[0] ? <Cover item={l.songs[0]} /> : <Music2 />}
             </span>
             <span>{l.name}</span>
           </B>
         ))}
         <div className="spacer" />
-        <B i={Settings2} onClick={() => show("Settings")}>
+        <B
+          i={Settings2}
+          onClick={() => {
+            setMobile(false);
+            show("Settings");
+          }}
+        >
           Settings
         </B>
       </aside>
@@ -780,10 +887,15 @@ function App() {
             onClick={() => theme(!dark)}
           />
           <B
-            label="Profile"
-            className="avatar"
-            onClick={() => show("Settings")}
-          />
+            label={user ? "Profile" : "Sign in"}
+            className={user ? "avatar" : "signin"}
+            onClick={() => {
+              setMobile(false);
+              show("Settings");
+            }}
+          >
+            {user ? null : "Sign in"}
+          </B>
         </div>
         {content()}
       </main>
@@ -791,7 +903,7 @@ function App() {
         <footer>
           <div className="now">
             <button onClick={() => show("Now playing")}>
-              <img src={track.img} />
+              <Cover item={track} />
             </button>
             <div className="info">
               <button className="title" onClick={() => show("Now playing")}>
@@ -869,6 +981,17 @@ function App() {
           </div>
         </footer>
       )}
+      {importing && (
+        <ImportList
+          close={() => importOpen(false)}
+          save={(l) => {
+            edit((prev) => [...(prev || []), l]);
+            importOpen(false);
+            go("list/" + l.id);
+          }}
+        />
+      )}
+      {creating && <NewList close={() => create(null)} save={finishList} />}
       <audio
         ref={audio}
         onPlaying={() => {
@@ -877,7 +1000,9 @@ function App() {
         }}
         onPause={() => play(false)}
         onTimeUpdate={(e) => tick(e.target.currentTime)}
-        onLoadedMetadata={(e) => length(e.target.duration)}
+        onDurationChange={(e) => {
+          if (Number.isFinite(e.target.duration)) length(e.target.duration);
+        }}
         onEnded={() => skip(1, true)}
       />
       {panel && (
@@ -888,7 +1013,7 @@ function App() {
           </header>
           {panel === "Settings" ? (
             <>
-              <h2>Local profile</h2>
+              <Account user={user} status={status} copyGuest={copyGuest} />
               <p>
                 {likes.length} liked songs · {following.length} followed artists
               </p>
@@ -896,8 +1021,8 @@ function App() {
                 {dark ? "Light" : "Dark"} appearance
               </button>
               <p>
-                Library and playlists are stored in this browser. Music from
-                YouTube Music. Lyrics by LRCLIB with local word alignment.
+                Music from YouTube Music. Lyrics by LRCLIB with local word
+                alignment.
               </p>
             </>
           ) : panel === "Queue" ? (
@@ -906,7 +1031,7 @@ function App() {
             track && (
               <div className="stage">
                 <div>
-                  <img src={track.img} />
+                  <Cover item={track} />
                   <h2>{track.name}</h2>
                   {names(track)}
                   <div className="actions">
@@ -1022,4 +1147,4 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(<Root App={App} />);

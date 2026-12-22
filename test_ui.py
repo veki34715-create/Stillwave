@@ -60,8 +60,10 @@ with sync_playwright() as pw:
     p.wait_for_selector(".row")
     print("search", p.locator(".row .title").first.inner_text())
     p.locator(".row button[aria-label^='Options']").first.click()
-    p.on("dialog", lambda d: d.accept("Test list"))
+
     p.get_by_text("New playlist").click()
+    p.get_by_placeholder("Playlist name").fill("Test list")
+    p.get_by_text("Create", exact=True).click()
     p.reload()
     p.get_by_text("Test list", exact=True).click()
     print("playlist", p.locator(".row .title").first.inner_text())

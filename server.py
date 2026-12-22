@@ -1,19 +1,21 @@
 import os
-import json, re, time, subprocess, sys, hashlib, threading, traceback
+import json, re, time, hashlib, threading, traceback
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from pathlib import Path
 import requests
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ytmusicapi import YTMusic
 from timing import align, cache
 
 desktop_key = os.getenv("STILLWAVE_KEY")
-extension = ".webm" if desktop_key else ".m4a"
+from playback import media, router as audio_router, active, warm
+
 app = FastAPI(docs_url=None, redoc_url=None)
+app.include_router(audio_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
 
@@ -29,7 +31,7 @@ async def local(request: Request, call_next):
     if desktop_key and request.url.path == "/":
         response.headers["X-Stillwave-Ready"] = desktop_key
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'"
+            "default-src 'self'; connect-src 'self' https://zsflblkuqbcwhglrdnlu.supabase.co; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'"
         )
     return response
 
@@ -115,6 +117,9 @@ def search(q, kind):
 @app.get("/api/search")
 def find(q: str = Query(min_length=1, max_length=150)):
     tasks = {k: pool.submit(search, q, k) for k in ("songs", "artists", "albums")}
+    found = tasks["songs"].result()
+    for track in found[:2]:
+        warm(track["id"])
     return {k: v.result() for k, v in tasks.items()}
 
 
@@ -150,6 +155,9 @@ names = [
 
 @app.get("/api/home")
 def home():
+    # Resolve the initial picks while the live landing page is being assembled.
+    for video in ("RmYCOm4ehKs", "WKZO-CWeOVA"):
+        warm(video)
     tasks = [
         pool.submit(search, q, "artists" if q in names else "songs")
         for q in names + picks
@@ -212,41 +220,6 @@ def details(kind: str, id: str):
     return catalog(kind, id)
 
 
-def download(id):
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "yt_dlp",
-            "--ignore-config",
-            "--js-runtimes",
-            "node",
-            "--no-playlist",
-            "--no-mtime",
-            "--no-progress",
-            "-f",
-            "ba[ext=webm]" if desktop_key else "ba[ext=m4a]/ba",
-            *(["--fixup", "never"] if desktop_key else ["-x", "--audio-format", "m4a"]),
-            "-o",
-            str(cache / (id + ".%(ext)s")),
-            "https://music.youtube.com/watch?v=" + id,
-        ],
-        check=True,
-        timeout=140,
-    )
-    for f in cache.glob("*" + extension):
-        if (
-            time.time() - f.stat().st_mtime > 86400
-            and f.stem != id
-            and f.stem not in jobs
-        ):
-            f.unlink(missing_ok=True)
-    file = media(id)
-    if not file.is_file() or file.stat().st_size == 0:
-        raise ValueError("Missing audio")
-    file.touch()
-
-
 def job(key, fn, *args):
     with mutex:
         if key not in jobs:
@@ -261,28 +234,6 @@ def job(key, fn, *args):
         traceback.print_exc()
         raise HTTPException(502, "Source unavailable")
     return True
-
-
-def media(id):
-    if not re.fullmatch("[a-zA-Z0-9_-]{11}", id):
-        raise HTTPException(400)
-    return cache / (id + extension)
-
-
-@app.get("/api/prepare/{id}")
-def prepare(id: str):
-    file = media(id)
-    if id in jobs or not file.exists():
-        return dict(ready=job(id, download, id))
-    return dict(ready=True)
-
-
-@app.get("/api/audio/{id}")
-def stream(id: str):
-    file = media(id)
-    if id in jobs or not file.exists():
-        raise HTTPException(404)
-    return FileResponse(file, media_type="audio/webm" if desktop_key else "audio/mp4")
 
 
 @memo
@@ -320,11 +271,12 @@ def words(
 ):
     file = media(id)
     dest = cache / (id + ".words")
-    if dest.exists() and (dest.name not in jobs or jobs[dest.name].done()):
-        jobs.pop(dest.name, None)
+    if dest.exists():
+        with mutex:
+            jobs.pop(dest.name, None)
         return dict(lines=json.loads(dest.read_text(encoding="utf8")))
     lines = lyrics(title, name, duration)
-    pending = False
+    pending = bool(lines and not file.exists() and id in active)
     text = " ".join(l["text"] for l in lines)
     english = re.findall(
         r"\b(?:the|and|you|your|it|my|in|to|is|of|me|that|for|with|on|this|we|are|what|but|like|can)\b",
@@ -341,4 +293,7 @@ def words(
     return dict(lines=lines, pending=pending)
 
 
+import imports
+
+imports.attach(app, search)
 app.mount("/", StaticFiles(directory="dist", html=True, check_dir=False))
