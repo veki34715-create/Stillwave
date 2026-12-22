@@ -8,7 +8,11 @@ exe = (
     if len(sys.argv) > 1
     else root / "release/win-unpacked/Stillwave.exe"
 )
-env = {**os.environ, "PATH": r"C:\Windows\System32;C:\Windows"}
+env = {
+    **os.environ,
+    "STILLWAVE_TEST_PROFILE": "1",
+    "PATH": r"C:\Windows\System32;C:\Windows",
+}
 with sync_playwright() as pw:
     with open("preview.log", "w") as log:
         proc = subprocess.Popen(
@@ -42,6 +46,7 @@ with sync_playwright() as pw:
             p.locator(".signin").click()
             p.get_by_label("Username").wait_for()
             p.locator('[aria-label="Close"]').click()
+            time.sleep(11)
             start = time.monotonic()
             p.locator('[aria-label="Play song"]').click()
             p.wait_for_selector('[aria-label="Pause"]', timeout=150000)
@@ -52,6 +57,11 @@ with sync_playwright() as pw:
             p.locator('[aria-label="Lyrics"]').click()
             p.wait_for_selector(".lines button", timeout=30000)
             p.wait_for_selector(".sung", timeout=160000)
+            p.get_by_text("Times", exact=True).click()
+            p.wait_for_selector(".stamped small")
+            p.locator(".lyricRow").nth(4).locator("button").nth(2).click()
+            time.sleep(0.25)
+            assert p.locator("audio").evaluate("a=>a.currentTime") > 10
             print("Word sync", p.locator(".lines button").count(), flush=True)
             p.locator('[aria-label="Close"]').click()
             p.locator("audio").evaluate("a=>a.currentTime=a.duration-0.7")

@@ -6,14 +6,20 @@ Stillwave is a desktop music player with no ads or subscription and optional clo
 
 ![Stillwave home screen](docs/home.png)
 
+## Word timing and playback
+
+Open the microphone icon during playback. The lyrics view follows the playhead with a gradual word highlight. Click a word to seek to it, or turn on **Times** to see start times to hundredths of a second. Display precision does not guarantee timing accuracy. Scroll to browse and choose **Live** to resume following the song. Use **−** and **+** to adjust the lyrics by 0.1 seconds and click **Sync** to reset. Offsets stay on this device for each track.
+
+For faster starts, Stillwave may fetch up to 256 KiB from the opening of a likely track into memory. The buffer holds up to 30 selections. Playback resumes from that point and saves the full recording to the local cache. Normal queue playback also buffers the next track. First plays can take longer while the provider prepares audio.
+
 ## Install on Windows
 
 Choose a dedicated installation directory separate from source code and personal files. To run without installing, extract the portable ZIP to a new folder and launch Stillwave.exe. It stores data in your Windows profile.
 
 1. Download the x64 setup executable from [Releases](https://github.com/veki34715-create/Stillwave/releases).
-2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.1.0.txt file.
+2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.2.0.txt file.
 
-       Get-FileHash .\Stillwave-Setup-1.1.0-x64.exe -Algorithm SHA256
+       Get-FileHash .\Stillwave-Setup-1.2.0-x64.exe -Algorithm SHA256
 
 3. Open Stillwave from the Start menu. An internet connection is required. The installer bundles Electron, Python, Node.js, yt-dlp and audio decoding libraries. No separate development tools are needed.
 
@@ -58,7 +64,7 @@ Rebuild after editing the client. The app serves dist through FastAPI. Use npm s
 
 ## Use
 
-Press / to search, then Enter. Click a cover to play or an artist name to open the profile. Use the three dots to add to queue, view an album, or toggle playlist membership. The microphone opens lyrics. Click a line to seek. Space toggles playback when focus is outside a button or input. Escape closes overlays.
+Press / to search, then Enter. Click a cover to play or an artist name to open the profile. Use the three dots to add to queue, view an album, or toggle playlist membership. The microphone opens lyrics. Click a word to seek. Space toggles playback when focus is outside a button or input. Escape closes overlays.
 
 The home selection and three editable starter playlists are curated. Likes, follows, saved albums, playlists, recent plays, volume and theme live in the current profile's local storage for this origin. Volume and theme remain device preferences.
 
@@ -66,7 +72,7 @@ The home selection and three editable starter playlists are curated. Likes, foll
 
 - ytmusicapi supplies search, artwork, artist profiles and discographies. Missing photos, metadata, region restrictions and unavailable tracks depend on the provider. Searches and media requests go to external services.
 - yt-dlp with Node prepares the selected audio. The player starts as bytes arrive. First play can take time. Cancel stops waiting for playback but an in-progress cache job can finish. Older audio files are eligible for cleanup after 24 hours on a subsequent download. Stop the app and delete .cache to clear local metadata, audio, model and lyric files. If extraction breaks, check the installed yt-dlp version and upstream status.
-- LRCLIB receives track and artist names. Stillwave selects synced results within five seconds of the audio duration. English-looking tracks under 15 minutes use a local CTC alignment pass with the quantized Xenova/wav2vec2-base-960h ONNX model from Hugging Face (about 95 MB on first use, SHA-256 checked). FFmpeg decodes mono 16 kHz audio. The algorithm matches the lyric spelling to acoustic scores in each line. Timestamps are estimates. Vocals, instrumental sections, alternate recordings and inaccurate line times can produce errors. Other tracks or skipped lines use line timing when available. No timed result means lyrics are unavailable.
+- LRCLIB receives track and artist names. Stillwave selects synced results within five seconds of the audio duration. English-looking tracks under 15 minutes use a local CTC alignment pass with the quantized Xenova/wav2vec2-base-960h ONNX model from Hugging Face (about 95 MB on first use, SHA-256 checked). FFmpeg decodes mono 16 kHz audio. The algorithm matches the lyric spelling to acoustic scores in each line. Timestamps are estimates. Vocals, instrumental sections, alternate recordings and inaccurate line times can produce errors. When only line timing is available, Stillwave estimates individual word starts from the line length and labels them as estimates. No timed result means lyrics are unavailable.
 - The player is independent of Spotify, Apple, SoundCloud and YouTube. No public hosting, redistribution service or catalog rights are included.
 
 ## Checks

@@ -3,7 +3,8 @@ const path = require("node:path");
 const fs = require("node:fs");
 const { spawn, execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
-const origin = "http://127.0.0.1:48723";
+const port = process.env.STILLWAVE_TEST_PROFILE === "1" ? "48724" : "48723";
+const origin = "http://127.0.0.1:" + port;
 const key = randomUUID();
 let child,
   win,
@@ -50,7 +51,7 @@ if (!app.requestSingleInstanceLock()) {
           "--host",
           "127.0.0.1",
           "--port",
-          "48723",
+          port,
           "--no-access-log",
         ],
         {

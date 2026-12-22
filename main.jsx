@@ -1,3 +1,4 @@
+import Lyrics from "./Lyrics.jsx";
 import { Account, Root, useLibrary } from "./cloud.jsx";
 import { Cover, ImportList, NewList } from "./library.jsx";
 import React, {
@@ -62,7 +63,7 @@ function anticipate(t) {
   return {
     onMouseEnter: () => {
       clearTimeout(intent);
-      intent = setTimeout(() => warm(t), 170);
+      intent = setTimeout(() => warm(t), 100);
     },
     onMouseLeave: () => clearTimeout(intent),
     onFocus: () => warm(t),
@@ -261,15 +262,16 @@ function App({ user }) {
     const a = setTimeout(() => {
       warm(visible[0]);
       warm(visible[1]);
-    }, 200);
+      warm(visible[2]);
+    }, 60);
     const c = setTimeout(() => {
       warm(visible[4]);
       warm(visible[5]);
-    }, 7800);
+    }, 5400);
     const b = setTimeout(() => {
-      warm(visible[2]);
       warm(visible[3]);
-    }, 3900);
+      warm(visible[4]);
+    }, 2750);
     return () => {
       clearTimeout(a);
       clearTimeout(b);
@@ -279,7 +281,7 @@ function App({ user }) {
   effect(() => {
     if (!playing || shuffle || repeat === 2) return;
     const next = queue[idx + 1] || (repeat ? queue[0] : null);
-    const n = setTimeout(() => warm(next, true), 400);
+    const n = setTimeout(() => warm(next, true), 80);
     return () => clearTimeout(n);
   }, [playing, idx, queue, shuffle, repeat]);
   effect(() => {
@@ -375,7 +377,7 @@ function App({ user }) {
           if (!active) return;
           setLyrics(d);
           if (!d.pending) return;
-          await wait(2200);
+          await wait(1100);
         }
       } catch {
         if (active) setLyrics({ lines: [] });
@@ -406,18 +408,6 @@ function App({ user }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
-  effect(() => {
-    if (!playing || panel !== "Lyrics") return;
-    const timer = setInterval(() => tick(audio.current.currentTime), 40);
-    return () => clearInterval(timer);
-  }, [playing, panel]);
-  const activeLine = lyrics?.lines.findLastIndex((l) => l.at <= time);
-  effect(() => {
-    if (panel === "Lyrics")
-      document
-        .querySelector(".current")
-        ?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [activeLine, panel]);
   function addList(t) {
     create({ t });
     options(null);
@@ -459,12 +449,15 @@ function App({ user }) {
   );
   function cards(arr, type = "song") {
     return arr.map((t, i) => {
+      const current = type === "song" && track?.id === t.id && queue.length > 0;
       const open = () =>
-        type === "song"
-          ? start(arr, i)
-          : type === "artist"
-            ? artist(t)
-            : go("album/" + t.id);
+        current
+          ? toggle()
+          : type === "song"
+            ? start(arr, i)
+            : type === "artist"
+              ? artist(t)
+              : go("album/" + t.id);
       return (
         <article
           className={type}
@@ -478,6 +471,7 @@ function App({ user }) {
         >
           <button
             className="art"
+            data-playing={!!current && playing}
             {...(type === "song" ? anticipate(t) : {})}
             onClick={open}
             aria-label={t.name}
@@ -485,7 +479,13 @@ function App({ user }) {
             <Cover item={t} />
             {type !== "artist" && (
               <span>
-                <Play fill="currentColor" />
+                {current && busy ? (
+                  <LoaderCircle />
+                ) : current && playing ? (
+                  <Pause fill="currentColor" />
+                ) : (
+                  <Play fill="currentColor" />
+                )}
               </span>
             )}
           </button>
@@ -1006,7 +1006,17 @@ function App({ user }) {
         onEnded={() => skip(1, true)}
       />
       {panel && (
-        <div className="panel">
+        <div
+          className={
+            "panel " +
+            (["Lyrics", "Now playing"].includes(panel) ? "immersive" : "")
+          }
+        >
+          {track && ["Lyrics", "Now playing"].includes(panel) && (
+            <div className="wash">
+              <Cover item={track} />
+            </div>
+          )}
           <header>
             <h2>{panel}</h2>
             <B label="Close" i={X} onClick={() => show("")} />
@@ -1043,41 +1053,14 @@ function App({ user }) {
                   </div>
                 </div>
                 {panel === "Lyrics" && (
-                  <div>
-                    <label>
-                      {lyrics?.pending
-                        ? "Aligning words…"
-                        : lyrics?.lines.some((l) => l.words)
-                          ? "Word sync · estimated"
-                          : "Lyrics · LRCLIB"}
-                    </label>
-                    <div className="lines">
-                      {!duration
-                        ? "Play the song to load lyrics."
-                        : !lyrics
-                          ? "Finding lyrics…"
-                          : !lyrics.lines.length
-                            ? "Synced lyrics unavailable for this recording."
-                            : lyrics.lines.map((l, i) => (
-                                <button
-                                  key={i}
-                                  className={i === activeLine ? "current" : ""}
-                                  onClick={() => seek(l.at)}
-                                >
-                                  {l.words?.map((w, j) => (
-                                    <span
-                                      key={j}
-                                      className={w.at <= time ? "sung" : ""}
-                                    >
-                                      {w.text}{" "}
-                                    </span>
-                                  )) ||
-                                    l.text ||
-                                    "♪"}
-                                </button>
-                              ))}
-                    </div>
-                  </div>
+                  <Lyrics
+                    key={track.id}
+                    id={track.id}
+                    audio={audio}
+                    lyrics={lyrics}
+                    duration={duration}
+                    seek={seek}
+                  />
                 )}
               </div>
             )

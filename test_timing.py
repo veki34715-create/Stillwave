@@ -11,6 +11,8 @@ class Alignment(unittest.TestCase):
             scores[i, 0 if c == "_" else vocab[c]] = 0
         self.assertEqual(match(scores, ["HI", "ALL"]), [1, 10])
 
+        self.assertEqual(match(scores, ["HI", "ALL"], spans=True), [(1, 4), (10, 15)])
+
     def test_too_short(self):
         self.assertEqual(match(np.zeros((2, 32)), ["HELLO"]), [])
 

@@ -10,11 +10,21 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ytmusicapi import YTMusic
 from timing import align, cache
+from contextlib import asynccontextmanager
 
 desktop_key = os.getenv("STILLWAVE_KEY")
 from playback import media, router as audio_router, active, warm
 
-app = FastAPI(docs_url=None, redoc_url=None)
+
+@asynccontextmanager
+async def lifespan(app):
+    if desktop_key:
+        warm("RmYCOm4ehKs")
+        warm("WKZO-CWeOVA")
+    yield
+
+
+app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
 app.include_router(audio_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
@@ -255,8 +265,14 @@ def lyrics(title, name, duration):
     ]
 
 
+partial = {}
+
+
 def sync(file, lines, dest):
-    data = align(file, lines)
+    try:
+        data = align(file, lines, lambda rows: partial.update({dest.name: rows}))
+    finally:
+        partial.pop(dest.name, None)
     tmp = dest.with_suffix(".pending")
     tmp.write_text(json.dumps(data), encoding="utf8")
     tmp.replace(dest)
@@ -270,7 +286,7 @@ def words(
     duration: int = Query(gt=0, lt=43200),
 ):
     file = media(id)
-    dest = cache / (id + ".words")
+    dest = cache / (id + ".v2.words")
     if dest.exists():
         with mutex:
             jobs.pop(dest.name, None)
@@ -290,7 +306,7 @@ def words(
                 lines = json.loads(dest.read_text(encoding="utf8"))
         except HTTPException:
             pass
-    return dict(lines=lines, pending=pending)
+    return dict(lines=partial.get(dest.name, lines), pending=pending)
 
 
 import imports

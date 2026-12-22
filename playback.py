@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse, Response
 from yt_dlp import YoutubeDL
+from yt_dlp.networking import Request as MediaRequest
 from timing import cache
 
 router = APIRouter()
@@ -14,7 +15,10 @@ mime = "audio/webm" if desktop else "audio/mp4"
 lock = threading.RLock()
 pending = {}
 active = {}
-warmers = ThreadPoolExecutor(2)
+warmers = ThreadPoolExecutor(3)
+openings = ThreadPoolExecutor(2)
+prefixes = {}
+PREFIX_SIZE = 256 * 1024
 players = ThreadPoolExecutor(4)
 logger = logging.getLogger("uvicorn.error")
 
@@ -46,10 +50,53 @@ def resolve(id):
         )
 
 
+def schedule_prefix(id, future):
+    # The source may require a delay before audio becomes available.
+    if future.cancelled() or future.exception():
+        return
+    _, info = future.result()
+    if not info.get("filesize") or info["filesize"] <= PREFIX_SIZE:
+        return
+    delay = max(0, (info.get("available_at") or 0) - int(time.time()))
+    timer = threading.Timer(delay, lambda: openings.submit(fetch_prefix, id, future))
+    timer.daemon = True
+    timer.start()
+
+
+def fetch_prefix(id, future):
+    with lock:
+        if pending.get(id, (None, None))[1] is not future:
+            return
+    opts, info = future.result()
+    try:
+        headers = {
+            **info.get("http_headers", {}),
+            "Range": f"bytes=0-{PREFIX_SIZE - 1}",
+        }
+        with (
+            YoutubeDL({**opts, "socket_timeout": 4}) as y,
+            y.urlopen(MediaRequest(info["url"], headers=headers)) as response,
+        ):
+            if (
+                response.status != 206
+                or response.headers.get("Content-Range")
+                != f"bytes 0-{PREFIX_SIZE - 1}/{info['filesize']}"
+            ):
+                return
+            data = response.read(PREFIX_SIZE)
+        with lock:
+            if len(data) == PREFIX_SIZE and pending.get(id, (None, None))[1] is future:
+                prefixes[id] = data
+    except Exception:
+        # A failed hint must never prevent an ordinary play request.
+        logger.debug("Opening buffer unavailable for %s", id)
+
+
 def prune():
     for k, (stamp, f) in list(pending.items()):
         if time.monotonic() - stamp > 1200 or (f.done() and f.exception()):
             pending.pop(k, None)
+            prefixes.pop(k, None)
 
 
 @router.get("/api/warm/{id}")
@@ -59,11 +106,14 @@ def warm(id: str):
         prune()
         if path.exists() or id in active or id in pending:
             return {"accepted": True}
-        if sum(not f.done() for _, f in pending.values()) >= 2:
+        if sum(not f.done() for _, f in pending.values()) >= 3:
             return {"accepted": False}
         if len(pending) >= 30:
-            pending.pop(next(iter(pending)))
+            old = next(iter(pending))
+            pending.pop(old)
+            prefixes.pop(old, None)
         pending[id] = (time.monotonic(), warmers.submit(resolve, id))
+        pending[id][1].add_done_callback(lambda f: schedule_prefix(id, f))
         return {"accepted": True}
 
 
@@ -89,15 +139,23 @@ class Transfer:
             with lock:
                 prune()
                 _, future = pending.pop(self.id, (0, None))
+                prefix = prefixes.pop(self.id, None)
             for attempt in range(2):
                 try:
                     opts, info = (
                         future.result() if future and not attempt else resolve(self.id)
                     )
+                    resume = bool(prefix and not attempt)
+                    if resume:
+                        self.part.write_bytes(prefix)
+                        with self.signal:
+                            self.total = info["filesize"]
+                            self.received = len(prefix)
+                            self.signal.notify_all()
                     opts.update(
                         outtmpl=str(self.path),
                         progress_hooks=[self.progress],
-                        continuedl=False,
+                        continuedl=resume,
                     )
                     with YoutubeDL(opts) as y:
                         y.process_info(info)
@@ -105,7 +163,7 @@ class Transfer:
                         raise OSError("No audio")
                     break
                 except Exception:
-                    if attempt or self.received:
+                    if attempt or (self.received and not resume):
                         raise
             for file in cache.glob("*" + ext):
                 try:
@@ -176,7 +234,7 @@ def stream(id: str, request: Request):
     if task:
         with task.signal:
             if not task.signal.wait_for(
-                lambda: task.done or (task.total and task.received >= 32768), timeout=75
+                lambda: task.done or (task.total and task.received >= 12288), timeout=75
             ):
                 raise HTTPException(504)
             if not task.done:

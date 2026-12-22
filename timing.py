@@ -34,7 +34,7 @@ def load_model():
     return model
 
 
-def match(scores, words):
+def match(scores, words, spans=False):
     # Viterbi path through alternating blanks and text tokens. Repeated
     # characters require a blank between them under CTC decoding.
     labels = [0]
@@ -64,10 +64,16 @@ def match(scores, words):
     for moves in reversed(history):
         path.append(j)
         j -= moves[j]
-    return np.searchsorted(path[::-1], starts).tolist()
+    onsets = np.searchsorted(path[::-1], starts).tolist()
+    if not spans:
+        return onsets
+    ends = np.searchsorted(
+        path[::-1], [start + 2 * len(w) - 1 for start, w in zip(starts, words)]
+    ).tolist()
+    return list(zip(onsets, ends))
 
 
-def align(file, lines):
+def align(file, lines, progress=None):
     with lock:
         if os.getenv("STILLWAVE_KEY"):
             import av
@@ -120,10 +126,16 @@ def align(file, lines):
                 continue
             x = (clip - clip.mean()) / (clip.std() + 1e-6)
             scores = net.run(None, {"input_values": x[None, :]})[0][0]
-            times = match(scores, words)
+            times = match(scores, words, spans=True)
             if times:
                 line["words"] = [
-                    dict(text=p, at=round(start + t * 0.02, 3))
-                    for p, t in zip(parts, times)
+                    dict(
+                        text=p,
+                        at=round(start + t * 0.02, 3),
+                        end=round(min(end, start + max(t + 5, last + 3) * 0.02), 3),
+                    )
+                    for p, (t, last) in zip(parts, times)
                 ]
+            if progress and i % 6 == 0:
+                progress(lines.copy())
     return lines

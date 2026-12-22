@@ -1143,3 +1143,305 @@ p {
     display: none;
   }
 }
+/* Playback room */
+.panel.immersive {
+  left: 0;
+  isolation: isolate;
+  overflow: hidden;
+  background: #1a1424;
+  color: white;
+  --fg: #fff;
+  --sub: #ffffffbe;
+  --hover: #ffffff20;
+  --line: #ffffff33;
+  --red: #ff7795;
+  --bg: #181321;
+  padding-inline: 6vw;
+}
+.wash,
+.wash:after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+.wash img {
+  filter: blur(75px) saturate(1.7);
+  transform: scale(1.45);
+}
+.wash:after {
+  content: "";
+  z-index: 1;
+  background:
+    linear-gradient(110deg, #16102366, #131020bf),
+    linear-gradient(0deg, #100b1f77, transparent);
+}
+.immersive header {
+  margin: 0;
+  height: clamp(54px, 9vh, 94px);
+}
+.immersive header h2 {
+  font-size: 16px;
+  letter-spacing: 0;
+  font-weight: 700;
+}
+.immersive .stage {
+  height: calc(100dvh - var(--bottom) - clamp(54px, 9vh, 94px));
+  min-height: 0;
+  gap: 8vw;
+  padding-bottom: 4vh;
+}
+.immersive .stage > div:first-child {
+  width: min(32vw, calc(64vh - 106px));
+  text-align: center;
+}
+.immersive .stage img {
+  border-radius: 5%;
+  box-shadow: 0 20px 70px #0006;
+  outline: 1px solid #ffffff25;
+}
+.immersive .stage h2 {
+  margin: 22px 0 6px;
+  font-size: clamp(20px, 2vw, 34px);
+  line-height: 1.16;
+  text-wrap: balance;
+}
+.immersive .stage small {
+  font-size: 15px;
+}
+.immersive .actions {
+  justify-content: center;
+  gap: 14px;
+}
+.immersive .actions .primary {
+  background: white;
+  color: #211a28;
+  min-width: 100px;
+  justify-content: center;
+}
+.immersive .verse {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.lyricbar,
+.offset {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #ffffffc9;
+  font-size: 12px;
+}
+.lyricbar label {
+  flex: 1;
+  letter-spacing: 1.3px;
+  font-size: 10px;
+}
+.lyricbar button,
+.offset button {
+  border-radius: 24px;
+  padding: 8px 12px;
+  gap: 6px;
+}
+.lyricbar button,
+.offset {
+  background: #ffffff15;
+  border: 1px solid #ffffff20;
+}
+.lyricbar svg,
+.offset svg {
+  width: 15px;
+  height: 15px;
+}
+.lyricbar button[aria-pressed="true"],
+.lyricbar button:hover,
+.offset button:hover {
+  background: #fff;
+  color: #211624;
+}
+.offset {
+  border-radius: 28px;
+  align-self: start;
+  gap: 0;
+  font-variant-numeric: tabular-nums;
+}
+.verse .lines {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.lines:before,
+.lines:after {
+  content: "";
+  display: block;
+  height: 48%;
+}
+.lyricRow {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.24em;
+  line-height: 1.32;
+  margin: 0.72em 0;
+  opacity: 0.38;
+  transition:
+    opacity 0.35s ease,
+    transform 0.4s ease;
+  transform-origin: left;
+  transform: scale(0.94);
+  font-size: clamp(24px, 2.65vw, 52px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+.lyricRow.current,
+.lyricRow:hover {
+  opacity: 1;
+  transform: none;
+}
+.lyricRow.current + div {
+  opacity: 0.6;
+}
+.lines .lyricRow button {
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  color: white;
+  opacity: 1;
+  transition:
+    opacity 0.2s,
+    transform 0.16s;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.lines .current button:not(.sung) {
+  opacity: 0.54;
+}
+.lines .current button.live {
+  background: linear-gradient(
+    90deg,
+    #ff98ad var(--fill),
+    white calc(var(--fill) + 10%)
+  );
+  background-clip: text;
+  color: transparent;
+  transform: translateY(-0.05em);
+  text-shadow: 0 0 24px #ff799855;
+}
+.lines .lyricRow button:hover {
+  opacity: 1;
+  text-decoration: underline;
+  text-decoration-color: #ff92aa;
+}
+.lines.stamped .lyricRow {
+  row-gap: 0.36em;
+}
+.immersive .lines button small {
+  color: white;
+  opacity: 0.7;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.art {
+  box-shadow: inset 0 0 0 1px #0001;
+}
+.art span {
+  box-shadow: 0 5px 16px #10092044;
+  transform: translateY(4px);
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+.art:hover span {
+  transform: none;
+}
+.row {
+  border-radius: 10px;
+  padding-inline: 9px;
+  transition: background 0.15s;
+}
+.row:hover {
+  background: var(--side);
+}
+.row[data-active="true"] {
+  background: var(--pink);
+}
+footer {
+  backdrop-filter: blur(24px);
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+}
+.toggle[aria-label] {
+  box-shadow: 0 4px 12px #14102122;
+  transition: transform 0.18s;
+}
+.toggle:hover {
+  transform: scale(1.07);
+}
+@media (max-width: 620px) {
+  .immersive .stage {
+    display: flex;
+  }
+  .immersive .stage > div:first-child {
+    width: 75%;
+  }
+  .immersive .stage:has(.lines) > div:first-child {
+    display: none;
+  }
+  .immersive .stage > .verse {
+    width: 100%;
+  }
+  .lyricbar {
+    gap: 4px;
+  }
+  .lyricbar button {
+    padding: 7px;
+  }
+  .lyricbar label {
+    letter-spacing: 0.5px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app * {
+    transition: none !important;
+  }
+  .lyricRow,
+  .lines .current button.live {
+    transform: none;
+  }
+}
+.art[data-playing="true"] span {
+  opacity: 1;
+  transform: none;
+  background: var(--red);
+  color: white;
+}
+.art[data-playing="true"] {
+  outline: 3px solid var(--red);
+  outline-offset: -3px;
+}
+.song:has(.art[data-playing="true"]) .title {
+  color: var(--red);
+}
+.hero {
+  box-shadow: 0 12px 26px -18px #68172f80;
+}
+.caption .title {
+  font-weight: 780;
+}
+.lines .current button.live {
+  filter: drop-shadow(0 1px 6px #ff71964d);
+}
+@media (max-height: 650px) and (min-width: 621px) {
+  .immersive .stage > div:first-child {
+    width: min(27vw, 36vh);
+  }
+  .immersive .stage h2 {
+    margin-top: 9px;
+    font-size: 18px;
+  }
+}
