@@ -187,11 +187,12 @@ class Transfer:
                     lambda: self.done or self.received > start, timeout=60
                 ):
                     return
-                stop = min(
-                    end + 1, start + 131072, self.total if self.done else self.received
-                )
-                if self.done and not self.path.exists():
-                    return
+                # Only treat EOF as final if the transfer was already finished
+                # before this read. The .part may be renamed during open().
+                finished = self.done
+                stop = min(end + 1, start + 131072)
+                if not finished:
+                    stop = min(stop, self.received)
             # Close between reads so yt-dlp can finalize the file on Windows.
             try:
                 with (self.path if self.path.exists() else self.part).open("rb") as f:
@@ -200,7 +201,7 @@ class Transfer:
             except FileNotFoundError:
                 data = b""
             if not data:
-                if self.done:
+                if finished:
                     return
                 time.sleep(0.015)
                 continue
