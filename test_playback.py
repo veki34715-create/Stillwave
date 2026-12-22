@@ -8,6 +8,11 @@ from playback import Transfer
 
 class ProgressiveRead(unittest.TestCase):
     def test_rename_between_path_check_and_open(self):
+        for error in (PermissionError, FileNotFoundError):
+            with self.subTest(error=error):
+                self.check_rename(error)
+
+    def check_rename(self, error):
         with tempfile.TemporaryDirectory() as folder:
             task = Transfer("abcdefghijk")
             task.path = Path(folder) / "audio.webm"
@@ -20,6 +25,7 @@ class ProgressiveRead(unittest.TestCase):
                 if path == task.part:
                     task.part.rename(task.path)
                     task.done = True
+                    raise error(path)
                 return original(path, *args, **kwargs)
 
             with patch.object(Path, "open", finish_then_open):

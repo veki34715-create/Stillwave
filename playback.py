@@ -198,7 +198,8 @@ class Transfer:
                 with (self.path if self.path.exists() else self.part).open("rb") as f:
                     f.seek(start)
                     data = f.read(stop - start)
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
+                # Windows can briefly deny access to a file pending rename.
                 data = b""
             if not data:
                 if finished:
