@@ -1,0 +1,128 @@
+const { app, BrowserWindow, dialog, session, Menu } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+const { spawn, execFileSync } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
+const origin = "http://127.0.0.1:48723";
+const key = randomUUID();
+let child,
+  win,
+  closing = false;
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (win) {
+      win.restore();
+      win.focus();
+    }
+  });
+  app.on("before-quit", () => {
+    closing = true;
+    if (child?.pid && child.exitCode === null) {
+      try {
+        execFileSync(
+          path.join(process.env.SystemRoot, "System32", "taskkill.exe"),
+          ["/pid", String(child.pid), "/t", "/f"],
+          { windowsHide: true },
+        );
+      } catch {
+        child.kill();
+      }
+    }
+  });
+  app.on("window-all-closed", () => app.quit());
+  app
+    .whenReady()
+    .then(async () => {
+      Menu.setApplicationMenu(null);
+      const root = app.isPackaged ? process.resourcesPath : __dirname;
+      const runtime = path.join(root, "runtime");
+      const data = app.getPath("userData");
+      const log = fs.openSync(path.join(data, "service.log"), "w");
+      child = spawn(
+        path.join(runtime, "python.exe"),
+        [
+          "-B",
+          "-m",
+          "uvicorn",
+          "server:app",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "48723",
+          "--no-access-log",
+        ],
+        {
+          cwd: runtime,
+          windowsHide: true,
+          stdio: ["ignore", log, log],
+          env: {
+            ...process.env,
+            PATH: runtime + path.delimiter + process.env.PATH,
+            STILLWAVE_KEY: key,
+            STILLWAVE_CACHE: path.join(data, "music-cache"),
+          },
+        },
+      );
+      fs.closeSync(log);
+      function fail(err) {
+        if (closing) return;
+        closing = true;
+        dialog.showErrorBox(
+          "Stillwave couldn't start",
+          String(err) + "\nSee " + path.join(data, "service.log"),
+        );
+        app.quit();
+      }
+      child.on("error", fail);
+      child.on("exit", () =>
+        fail("The music service stopped. Check that port 48723 is available."),
+      );
+      const ses = session.defaultSession;
+      ses.setPermissionRequestHandler((wc, permission, cb) => cb(false));
+      ses.webRequest.onBeforeSendHeaders(
+        { urls: [origin + "/*"] },
+        (details, cb) => {
+          details.requestHeaders["X-Stillwave"] = key;
+          cb({ requestHeaders: details.requestHeaders });
+        },
+      );
+      for (let i = 0; i < 200; i++) {
+        if (closing) return;
+        try {
+          const r = await fetch(origin, {
+            headers: { "X-Stillwave": key },
+            signal: AbortSignal.timeout(600),
+          });
+          if (r.ok && r.headers.get("X-Stillwave-Ready") === key) break;
+        } catch {}
+        if (i === 199)
+          return fail("Timed out waiting for the local music service.");
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      win = new BrowserWindow({
+        width: 1360,
+        height: 890,
+        minWidth: 780,
+        minHeight: 580,
+        title: "Stillwave",
+        backgroundColor: "#fafafa",
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          backgroundThrottling: false,
+        },
+      });
+      win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      win.webContents.on("will-navigate", (e, url) => {
+        if (new URL(url).origin !== origin) e.preventDefault();
+      });
+      await win.loadURL(origin);
+    })
+    .catch((err) => {
+      dialog.showErrorBox("Stillwave", err.message);
+      app.quit();
+    });
+}

@@ -1,0 +1,15 @@
+.venv/
+.cache/
+.ruff_cache/
+__pycache__/
+node_modules/
+dist/
+*.log
+*.png
+*.zip
+runtime/
+release/
+preview-data/
+*.exe
+!icon.png
+!docs/home.png
