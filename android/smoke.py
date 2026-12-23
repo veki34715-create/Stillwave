@@ -126,6 +126,17 @@ try:
     assert find("Add music", False)
     check_dismissal()
     snap("dismissed")
+    assert find("Follow YouTube")
+    assert find("Open notification access", False)
+    listener = APP + "/.Follow"
+    shell("cmd", "notification", "allow_listener", listener)
+    try:
+        assert find("Waiting for a song", False)
+        snap("follow")
+    finally:
+        shell("cmd", "notification", "disallow_listener", listener)
+    assert find("Open notification access", False)
+    shell("input", "keyevent", 4)
     assert find("Add music")
     snap("picker")
     if not find("Silence", False, tries=2):

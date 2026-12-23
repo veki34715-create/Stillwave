@@ -211,9 +211,160 @@ function Verse({ t, s, toast, online }) {
       score={score}
       duration={s.duration / 1000}
       id={t.id}
-      seek={(n) => cmd("seek", n * 1000)}
+      seek={
+        t.source
+          ? () => toast("Change playback position in " + t.source)
+          : (n) => cmd("seek", n * 1000)
+      }
       toast={toast}
     />
+  );
+}
+function Follow({ close, online, allow, toast }) {
+  const [session, setSession] = state(null);
+  const [position, setPosition] = state(0);
+  const [options, settings] = state(false);
+  effect(() => {
+    let last = 0,
+      current;
+    function tick(force = false) {
+      if (document.hidden) return;
+      const now = performance.now();
+      if (force || !current || now - last >= 1000) {
+        current = JSON.parse(native.follow());
+        if (current.name)
+          current.id =
+            "follow:" +
+            JSON.stringify([current.name, current.artist, current.duration]);
+        last = now;
+        setSession(current);
+      }
+      const elapsed = current.playing ? (now - last) * current.speed : 0;
+      setPosition(
+        Math.min(
+          current.duration || Infinity,
+          Math.max(0, (current.position || 0) + elapsed),
+        ),
+      );
+    }
+    const resume = () => tick(true);
+    tick();
+    const id = setInterval(tick, 120);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, []);
+  const access = (
+    <button className="hint" onClick={() => native.followSettings()}>
+      <ExternalLink />
+      <span>
+        {session?.allowed
+          ? "Manage notification access"
+          : "Open notification access"}
+        <small>Choose Stillwave lyrics in Android Settings.</small>
+      </span>
+    </button>
+  );
+  const prefs = (
+    <button className="hint" onClick={() => allow(!online)}>
+      <MicVocal />
+      <span>
+        Look up lyrics online
+        <small>
+          Share song metadata with Better Lyrics and LRCLIB when lyrics are
+          open. Applies to local files too.
+        </small>
+      </span>
+      {online ? <Check /> : "Off"}
+    </button>
+  );
+  return (
+    <section className="follow">
+      <header>
+        <button aria-label="Close Follow YouTube" onClick={close}>
+          <ChevronDown />
+        </button>
+        <label>{session?.source || "Follow YouTube"}</label>
+        <button aria-label="Follow settings" onClick={() => settings(!options)}>
+          {options ? <X /> : <Ellipsis />}
+        </button>
+      </header>
+      {!session ? (
+        <p>Checking Android media sessions�</p>
+      ) : options || !session.name ? (
+        <div className="follow-info">
+          <AudioLines size={42} />
+          <h1>
+            {options
+              ? "Follow settings"
+              : session.allowed
+                ? "Waiting for a song"
+                : "Follow YouTube"}
+          </h1>
+          <p>
+            Start a song in YouTube Music or YouTube, then return here.
+            Stillwave follows the title and timing Android shares. Audio and
+            playback controls stay in the original app.
+          </p>
+          <p>
+            Android requires broad notification access to see media sessions.
+            Stillwave reads only YouTube media details while this screen is
+            visible. It does not read your messages.
+          </p>
+          {access}
+          {prefs}
+          {options && (
+            <button className="pill" onClick={() => settings(false)}>
+              Done
+            </button>
+          )}
+          <p>
+            If playback stops when you switch apps, this screen cannot keep it
+            running.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="caption">
+            <Cover t={session} />
+            <div>
+              <h2>{session.name}</h2>
+              <p>{session.artist || session.source}</p>
+            </div>
+          </div>
+          {session.position < 0 || !session.duration ? (
+            <p>Android isn�t sharing a timeline for this song.</p>
+          ) : (
+            <Verse
+              key={session.id + online}
+              t={session}
+              s={{ ...session, position }}
+              toast={toast}
+              online={online}
+            />
+          )}
+          <div className="follow-footer">
+            <progress value={position} max={session.duration || 1} />
+            <div className="times">
+              <small>{fmt(position)}</small>
+              <small>
+                {session.playing ? "Playing" : "Paused"} in {session.source}
+              </small>
+              <small>{fmt(session.duration)}</small>
+            </div>
+            {!online && (
+              <button className="hint" onClick={() => settings(true)}>
+                <MicVocal />
+                Online lyrics are off
+                <ChevronRight />
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 function Phone({ user }) {
@@ -224,6 +375,7 @@ function Phone({ user }) {
   const [songs, refresh] = state(() => JSON.parse(native.library())),
     [s, update] = state(() => JSON.parse(native.state()));
   const [tab, go] = state("Home"),
+    [following, follow] = state(false),
     [player, expand] = state(""),
     [sheet, show] = state(""),
     [query, search] = state(""),
@@ -279,6 +431,7 @@ function Phone({ user }) {
       adding: busy,
       unavailable: fail,
       noBrowser: browser,
+      noSettings: () => toast("Find Notification access in Android Settings"),
     };
     Object.entries(events).forEach(([k, v]) => window.addEventListener(k, v));
     const id = setInterval(poll, 260);
@@ -309,7 +462,8 @@ function Phone({ user }) {
   }, [tab, group]);
   effect(() => {
     window.goBack = () => {
-      if (sheet) show("");
+      if (following) follow(false);
+      else if (sheet) show("");
       else if (player) expand(player === "player" ? "" : "player");
       else if (tab === "Library" && group !== "Songs") groupBy("Songs");
       else if (tab !== "Home") go("Home");
@@ -327,6 +481,7 @@ function Phone({ user }) {
   }
   function external(t) {
     if (!t?.id?.match(/^[\w-]{11}$/)) return;
+    follow(true);
     native.online(t.id);
   }
   const heart = (t) => (
@@ -548,6 +703,16 @@ function Phone({ user }) {
                 </button>
               ))}
             </div>
+            <button className="hint" onClick={() => follow(true)}>
+              <MicVocal />
+              <span>
+                Follow YouTube
+                <small>
+                  See synced lyrics for the song playing on your phone
+                </small>
+              </span>
+              <ChevronRight />
+            </button>
             {recommend}
             <div className="heading">
               <h2>On this phone</h2>
@@ -683,7 +848,13 @@ function Phone({ user }) {
               maxLength="180"
             />
             {query.trim() && (
-              <button className="hint" onClick={() => native.search(query)}>
+              <button
+                className="hint"
+                onClick={() => {
+                  follow(true);
+                  native.search(query);
+                }}
+              >
                 <ExternalLink />
                 Search YouTube Music
               </button>
@@ -724,10 +895,18 @@ function Phone({ user }) {
               Official releases
               <ExternalLink />
             </button>
-            <p>Stillwave · Android 1.5.0</p>
+            <p>Stillwave · Android 1.5.1</p>
           </>
         )}
       </main>
+      {following && (
+        <Follow
+          close={() => follow(false)}
+          online={online}
+          allow={allow}
+          toast={toast}
+        />
+      )}
       {track && (
         <div className="mini">
           <button className="item" onClick={() => expand("player")}>

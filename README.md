@@ -1,10 +1,10 @@
 # Stillwave
 
-[Android APK · 1.5.0](https://github.com/veki34715-create/Stillwave/releases/download/v1.5.0/Stillwave-1.5.0-android.apk) · [Windows x64 · 1.4.0](https://github.com/veki34715-create/Stillwave/releases/tag/v1.4.0) · [MIT license](LICENSE) · [Report an issue](https://github.com/veki34715-create/Stillwave/issues)
+[Android APK · 1.5.1](https://github.com/veki34715-create/Stillwave/releases/download/v1.5.1/Stillwave-1.5.1-android.apk) · [Windows x64 · 1.4.0](https://github.com/veki34715-create/Stillwave/releases/tag/v1.4.0) · [MIT license](LICENSE) · [Report an issue](https://github.com/veki34715-create/Stillwave/issues)
 
 Stillwave is a music player for Android and Windows with no ads or subscriptions and optional cloud accounts.
 
-## Android 1.5.0
+## Android 1.5.1
 
 [Install on Android](android/README.md) to play your own files with lock-screen controls, timed lyrics, playlists, a sleep timer and bookmarks. Android opens online tracks in YouTube Music. See the [Android guide](android/README.md) for permissions, feature differences and signing instructions.
 

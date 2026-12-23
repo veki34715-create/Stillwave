@@ -103,6 +103,13 @@ public final class MainActivity extends Activity {
     void emit(String event){runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window.dispatchEvent(new Event('"+event+"'))",null);});}
     void open(String url){runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(ActivityNotFoundException e){emit("noBrowser");}});}
     final class Controls {
+        @JavascriptInterface public String follow(){return Follow.read(MainActivity.this);}
+        @JavascriptInterface public void followSettings(){
+            runOnUiThread(()->{
+                try {startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}
+                catch(ActivityNotFoundException e){emit("noSettings");}
+            });
+        }
         @JavascriptInterface public String library(){return prefs.getString("songs","[]");}
         @JavascriptInterface public String state(){return Player.snapshot;}
         @JavascriptInterface public boolean starDismissed(){return prefs.getBoolean("starDismissed",false);}

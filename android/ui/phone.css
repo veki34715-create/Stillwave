@@ -706,3 +706,61 @@ input[type="range"] {
     grid-area: 2/1/7/2;
   }
 }
+
+.follow {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 10;
+  background: radial-gradient(
+    ellipse at top left,
+    #55253e,
+    #231d32 55%,
+    #14131e
+  );
+  padding: 6px 18px 16px;
+  overflow: auto;
+}
+.follow header {
+  flex-shrink: 0;
+  margin: 0 0 8px;
+}
+.follow-info {
+  overflow: auto;
+}
+.follow-info > svg {
+  color: #ff95ae;
+  margin-top: 18px;
+}
+.follow-info h1 {
+  margin: 16px 0;
+}
+.follow-info p {
+  line-height: 1.55;
+}
+.follow .caption {
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.follow .caption .art {
+  flex: 0 0 54px;
+  height: 54px;
+}
+.follow .caption p {
+  margin: 3px 0;
+}
+.follow progress {
+  width: 100%;
+  height: 5px;
+  accent-color: #ff93b2;
+}
+.follow .verse {
+  min-height: 180px;
+}
+.follow .hint {
+  background: #ffffff0d;
+}
+.follow-footer {
+  margin-top: auto;
+}
