@@ -69,6 +69,8 @@ jobs:
             home.png
             dismissed.png
             picker.png
+            selected.png
+            imported.png
             library.png
             restored.png
             final.png

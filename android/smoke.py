@@ -29,7 +29,7 @@ def tree():
     return list(ElementTree.fromstring(text).iter("node"))
 
 
-def find(label, tap=True, tries=5):
+def find(label, tap=True, tries=5, hold=False):
     for _ in range(tries):
         items = tree()
         if any("Pixel Launcher isn't responding" in x.get("text", "") for x in items):
@@ -40,7 +40,9 @@ def find(label, tap=True, tries=5):
                     time.sleep(2)
                     break
             continue
-        for item in items:
+        for item in sorted(
+            items, key=lambda x: label.casefold() not in x.get("text", "").casefold()
+        ):
             if (
                 label.casefold()
                 in (
@@ -49,7 +51,11 @@ def find(label, tap=True, tries=5):
             ):
                 if tap:
                     x, y, r, b = map(int, re.findall(r"\d+", item.get("bounds")))
-                    shell("input", "tap", (x + r) // 2, (y + b) // 2)
+                    center = ((x + r) // 2, (y + b) // 2)
+                    if hold:
+                        shell("input", "swipe", *center, *center, 900)
+                    else:
+                        shell("input", "tap", *center)
                     time.sleep(0.8)
                 print("Found", label, flush=True)
                 return True
@@ -93,10 +99,15 @@ try:
     assert not find("Star on GitHub", False, 1)
     assert find("Add music")
     snap("picker")
-    if not find("Silence", tries=2):
+    if not find("Silence", False, tries=2):
         assert find("Show roots")
         assert find("Downloads")
-        assert find("Silence")
+    assert find("Silence", hold=True)
+    snap("selected")
+    if not find("Open", tries=2):
+        assert find("Select")
+    time.sleep(2)
+    snap("imported")
     assert find("Silence", False)
     assert find("Play")
     time.sleep(2)
