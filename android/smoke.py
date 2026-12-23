@@ -23,10 +23,16 @@ def snap(name):
 
 
 def tree():
-    shell("uiautomator", "dump", "/sdcard/test.xml")
+    result = shell("uiautomator", "dump", "/sdcard/test.xml")
+    if "dumped" not in result.lower():
+        return []
     text = adb("exec-out", "cat", "/sdcard/test.xml")
+    try:
+        nodes = list(ElementTree.fromstring(text).iter("node"))
+    except ElementTree.ParseError:
+        return []
     Path("screen.xml").write_bytes(text)
-    return list(ElementTree.fromstring(text).iter("node"))
+    return nodes
 
 
 def find(label, tap=True, tries=5, hold=False):
@@ -43,6 +49,10 @@ def find(label, tap=True, tries=5, hold=False):
         for item in sorted(
             items, key=lambda x: label.casefold() not in x.get("text", "").casefold()
         ):
+            if label in ("Select", "Open", "Play") and label.casefold() not in {
+                item.get(k, "").strip().casefold() for k in ("text", "content-desc")
+            }:
+                continue
             if (
                 label.casefold()
                 in (
@@ -123,8 +133,8 @@ try:
         assert find("Downloads")
     assert find("Silence", hold=True)
     snap("selected")
-    if not find("Open", tries=2):
-        assert find("Select")
+    if not find("Select", tries=2):
+        assert find("Open")
     time.sleep(2)
     snap("imported")
     assert find("Silence", False)
