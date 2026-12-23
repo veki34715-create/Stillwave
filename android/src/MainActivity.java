@@ -31,15 +31,18 @@ public final class MainActivity extends Activity {
         web.setBackgroundColor(Color.rgb(17,17,25));
         getWindow().setStatusBarColor(Color.rgb(17,17,25));
         getWindow().setNavigationBarColor(Color.rgb(17,17,25));
+        android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+        frame.setBackgroundColor(Color.rgb(17,17,25));
+        frame.addView(web);
         if(Build.VERSION.SDK_INT>=30){
             getWindow().setDecorFitsSystemWindows(false);
-            web.setOnApplyWindowInsetsListener((v,insets)->{
+            frame.setOnApplyWindowInsetsListener((v,insets)->{
                 Insets pad=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
                 v.setPadding(pad.left,pad.top,pad.right,pad.bottom);
                 return WindowInsets.CONSUMED;
             });
         }
-        setContentView(web);
+        setContentView(frame);
         WebSettings settings=web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);

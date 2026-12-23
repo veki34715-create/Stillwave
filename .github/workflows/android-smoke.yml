@@ -29,11 +29,17 @@ jobs:
         run: |
           set -eu
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          sudo chmod 666 /dev/kvm
+          sudo chown "$USER" /dev/kvm
           sdkmanager 'system-images;android-35;google_apis;x86_64' > /tmp/sdk.log
           echo no | avdmanager create avd --name test --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
-          emulator -avd test -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none > /tmp/emulator.log 2>&1 &
-          timeout 240 adb wait-for-device
+          emulator -avd test -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics -gpu swiftshader -camera-back none > /tmp/emulator.log 2>&1 &
+          pid=$!
+          adb start-server
+          for i in {1..90}; do
+            kill -0 "$pid" || { cat /tmp/emulator.log; exit 1; }
+            if adb devices | grep -q 'emulator-.*device'; then break; fi
+            sleep 2
+          done
           for i in {1..120}; do
             if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
             sleep 2
@@ -43,8 +49,8 @@ jobs:
           python3 android/smoke.py
       - if: always()
         run: |
-          adb logcat -d -t 1500 | grep -E 'AndroidRuntime|chromium|stillwave|MediaPlayer' | tail -100 || true
-          tail /tmp/emulator.log || true
+          timeout 12 adb logcat -d -t 1500 | grep -E 'AndroidRuntime|chromium|stillwave|MediaPlayer' | tail -100 || true
+          tail -40 /tmp/emulator.log || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:

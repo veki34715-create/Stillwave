@@ -25,3 +25,12 @@ preview-data/
 /version
 /vk_swiftshader_icd.json
 /icudtl.dat
+
+# Android release artifacts and signing material
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.pfx
+local.properties
