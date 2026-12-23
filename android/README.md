@@ -6,9 +6,11 @@
 
 1. Open the link above on an Android 8.0 or newer device with an up-to-date Android System WebView. The APK contains no architecture-specific native libraries.
 2. Open the downloaded APK. If Android prompts, allow your browser or file manager to install this app. You can turn the permission off again after installation.
-3. Tap **Install**, then **Open**. Use **Add music** to choose audio in the Android document picker. Long-press to select multiple songs in supported file managers.
+3. Tap **Install**, then **Open**. Use **Add music** to choose audio in the Android document picker. If Recent is empty, choose Downloads or another folder from the side menu. Long-press to select multiple songs in supported file managers, then tap **Select**.
 
 The optional GitHub card opens the repository in a browser. Close it with × to hide it across restarts. The project and official releases stay available under **You**.
+
+<img src="../docs/android-home.png" width="270" alt="Stillwave on Android 15 with the GitHub prompt dismissed">
 
 ## How it works
 
