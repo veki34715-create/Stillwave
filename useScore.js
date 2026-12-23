@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
 import { parseScore } from "./score.js";
 
-export function useScore(track, duration) {
+const catalogs = {
+  ttml: "Better Lyrics",
+  qq: "QQ Music",
+  kugou: "KuGou",
+  youtube: "YouTube Music",
+  netease: "NetEase",
+  ovh: "Lyrics.ovh",
+};
+export function useScore(track, duration, opened) {
   const id = track?.id,
     key = "score:" + id;
   const [sources, put] = useState({}),
@@ -65,6 +73,60 @@ export function useScore(track, duration) {
       stop.abort();
     };
   }, [id, duration]);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (!id || !duration || track.local || !opened) return;
+    const stop = new AbortController(),
+      { signal } = stop;
+    const params = new URLSearchParams({
+      name: track.artists[0]?.name || "",
+      title: track.name,
+      duration: Math.round(duration),
+      album: track.album?.name || "",
+    });
+    const tasks = Object.entries(catalogs);
+    const preferred = localStorage.getItem("source:" + id);
+    tasks.sort(
+      (a, b) => Number(b[1] === preferred) - Number(a[1] === preferred),
+    );
+    async function worker() {
+      while (tasks.length && !signal.aborted) {
+        const [key, name] = tasks.shift();
+        try {
+          const r = await fetch(
+            "/api/provider/" + key + "/" + id + "?" + params,
+            { signal },
+          );
+          const raw = await r.json();
+          if (signal.aborted || (!raw.lines && !raw.text)) continue;
+          const data = raw.lines
+            ? raw
+            : raw.plain
+              ? {
+                  plain: true,
+                  lines: raw.text
+                    .split(/\r?\n/)
+                    .map((text) => ({ text, at: 0 })),
+                }
+              : parseScore(raw.text, duration);
+          if (!data.lines?.length) continue;
+          const sung = data.lines.filter((l) => l.text?.trim());
+          if (!sung.length || (!data.plain && sung.at(-1).at > duration + 3))
+            continue;
+          const entry = { ...data, credit: raw.credit };
+          put((s) => ({ ...s, [name]: entry }));
+        } catch {}
+      }
+    }
+    setLoading(true);
+    Promise.all([worker(), worker(), worker()]).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => {
+      stop.abort();
+      setLoading(false);
+    };
+  }, [id, duration, opened]);
   function select(name) {
     localStorage.setItem("source:" + id, name);
     pick(name);
@@ -82,16 +144,30 @@ export function useScore(track, duration) {
     put(({ File, ...s }) => s);
     select("Auto");
   }
-  const active = sources[choice]
+  const ranked = [
+    "File",
+    "AMLL",
+    "Better Lyrics",
+    "QQ Music",
+    "NetEase",
+    "LRCLIB",
+    "YouTube Music",
+    "KuGou",
+    "Lyrics.ovh",
+    "Local",
+  ];
+  const full = (x) => sources[x]?.lines?.some((l) => l.words?.length);
+  const timed = (x) => sources[x]?.lines?.length && !sources[x].plain;
+  const active = sources[choice]?.lines.length
     ? choice
     : sources.File
       ? "File"
-      : sources.AMLL
-        ? "AMLL"
-        : sources.Local
-          ? "Local"
-          : "LRCLIB";
+      : ranked.find(full) ||
+        ranked.find(timed) ||
+        ranked.find((x) => sources[x]?.lines?.length) ||
+        (track?.local ? "Local" : "LRCLIB");
   return {
+    loading,
     lyrics: sources[active],
     active,
     choice,

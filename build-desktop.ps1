@@ -19,7 +19,7 @@ Invoke-Checked python @('-m','pip','install','--upgrade','--only-binary=:all:','
 $nodeVersion = node -v
 Copy-Item (Get-Command node.exe).Source runtime/node.exe -Force
 Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/$nodeVersion/LICENSE" -OutFile runtime/NODE-LICENSE.txt
-Copy-Item server.py,timing.py,playback.py,imports.py runtime -Force
+Copy-Item server.py,timing.py,playback.py,imports.py,providers.py runtime -Force
 Copy-Item dist runtime -Recurse -Force
 foreach ($lib in 'react','react-dom','scheduler','lucide-react','@fontsource-variable/manrope') {
     $label = Split-Path $lib -Leaf

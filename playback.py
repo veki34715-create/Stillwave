@@ -16,6 +16,7 @@ lock = threading.RLock()
 pending = {}
 active = {}
 warmers = ThreadPoolExecutor(3)
+intent_worker = ThreadPoolExecutor(1)
 openings = ThreadPoolExecutor(2)
 prefixes = {}
 PREFIX_SIZE = 256 * 1024
@@ -100,19 +101,24 @@ def prune():
 
 
 @router.get("/api/warm/{id}")
-def warm(id: str):
+def warm(id: str, urgent: bool = False):
     path = media(id)
     with lock:
         prune()
         if path.exists() or id in active or id in pending:
             return {"accepted": True}
-        if sum(not f.done() for _, f in pending.values()) >= 3:
+        if sum(not f.done() for _, f in pending.values()) >= (4 if urgent else 3):
             return {"accepted": False}
         if len(pending) >= 30:
             old = next(iter(pending))
             pending.pop(old)
             prefixes.pop(old, None)
-        pending[id] = (time.monotonic(), warmers.submit(resolve, id))
+        worker = (
+            intent_worker
+            if urgent and sum(not f.done() for _, f in pending.values()) >= 3
+            else warmers
+        )
+        pending[id] = (time.monotonic(), worker.submit(resolve, id))
         pending[id][1].add_done_callback(lambda f: schedule_prefix(id, f))
         return {"accepted": True}
 
@@ -125,6 +131,7 @@ class Transfer:
         self.signal = threading.Condition()
         self.total = self.received = 0
         self.done = False
+        self.seed = b""
 
     def progress(self, event):
         if event["status"] != "downloading":
@@ -147,11 +154,12 @@ class Transfer:
                     )
                     resume = bool(prefix and not attempt)
                     if resume:
-                        self.part.write_bytes(prefix)
                         with self.signal:
+                            self.seed = prefix
                             self.total = info["filesize"]
                             self.received = len(prefix)
                             self.signal.notify_all()
+                        self.part.write_bytes(prefix)
                     opts.update(
                         outtmpl=str(self.path),
                         progress_hooks=[self.progress],
@@ -193,6 +201,11 @@ class Transfer:
                 stop = min(end + 1, start + 131072)
                 if not finished:
                     stop = min(stop, self.received)
+            if start < len(self.seed):
+                data = self.seed[start:stop]
+                start += len(data)
+                yield data
+                continue
             # Close between reads so yt-dlp can finalize the file on Windows.
             try:
                 with (self.path if self.path.exists() else self.part).open("rb") as f:

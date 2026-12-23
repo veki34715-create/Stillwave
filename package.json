@@ -1,6 +1,6 @@
 {
   "name": "stillwave",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "An open-source desktop music player with synchronized lyrics",
   "scripts": {
     "build": "vite build",

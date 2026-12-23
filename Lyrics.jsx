@@ -171,9 +171,21 @@ export default function Lyrics({
           onChange={(e) => select(e.target.value)}
         >
           <option value="Auto">Auto · {active}</option>
-          {Object.keys(sources).map((name) => (
-            <option key={name}>{name}</option>
-          ))}
+          {Object.keys(sources)
+            .filter((name) => sources[name].lines.length)
+            .map((name) => (
+              <option value={name} key={name}>
+                {name}
+                {sources[name].credit
+                  ? " · " + sources[name].credit
+                  : ""} ·{" "}
+                {sources[name].plain
+                  ? "Text"
+                  : sources[name].lines.some((l) => l.words?.length)
+                    ? "Words"
+                    : "Lines"}
+              </option>
+            ))}
         </select>
         <input
           type="file"
@@ -232,7 +244,9 @@ export default function Lyrics({
           : !lyrics
             ? "Finding lyrics…"
             : !lines.length
-              ? "Synced lyrics unavailable for this recording."
+              ? score.loading
+                ? "Checking other sources…"
+                : "Synced lyrics unavailable for this recording."
               : lyrics.plain
                 ? lines.map((l, i) => <p key={i}>{l.text}</p>)
                 : lines.map((l, i) => (

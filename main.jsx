@@ -1,3 +1,9 @@
+import {
+  Bookmark,
+  BookmarkCheck,
+  Repeat2,
+  CornerDownRight,
+} from "lucide-react";
 import { useOffline } from "./offline.js";
 import { Download, FolderOpen } from "lucide-react";
 import { useScore } from "./useScore.js";
@@ -69,19 +75,40 @@ const get = async (path) => {
   return r.json();
 };
 
-const warm = (t, buffer = false) => {
-  if (t?.id && !t.local)
-    fetch("/api/" + (buffer ? "next/" : "warm/") + t.id).catch(() => {});
-};
+const hints = new Map();
+async function warm(t, buffer = false, urgent = false) {
+  if (!t?.id || t.local) return true;
+  if (!buffer && hints.get(t.id) > Date.now()) return true;
+  try {
+    const res = await fetch(
+      "/api/" +
+        (buffer ? "next/" : "warm/") +
+        t.id +
+        (urgent ? "?urgent=true" : ""),
+      { priority: urgent ? "high" : "low" },
+    );
+    if (!res.ok) return false;
+    if (buffer) return true;
+    const { accepted } = await res.json();
+    if (accepted) {
+      if (hints.size >= 24) hints.delete(hints.keys().next().value);
+      hints.set(t.id, Date.now() + 45000);
+    }
+    return accepted;
+  } catch {
+    return false;
+  }
+}
 let intent;
 function anticipate(t) {
   return {
     onMouseEnter: () => {
       clearTimeout(intent);
-      intent = setTimeout(() => warm(t), 100);
+      intent = setTimeout(() => warm(t, false, true), 65);
     },
     onMouseLeave: () => clearTimeout(intent),
-    onFocus: () => warm(t),
+    onFocus: () => warm(t, false, true),
+    onPointerDown: () => warm(t, false, true),
   };
 }
 const fmt = (n) =>
@@ -93,6 +120,7 @@ const nav = [
   ["Discover", Compass],
   ["Liked Songs", Heart],
   ["Recently Played", History],
+  ["Saved moments", Bookmark],
   ["On this device", Download],
   ["Albums", Disc3],
   ["Artists", MicVocal],
@@ -150,7 +178,13 @@ function App({ user }) {
   const [importing, importOpen] = state(false),
     [creating, create] = state(null);
   const [expanded, expand] = state(false);
-  const [home, setHome] = state({ songs: [], artists: [] }),
+  const [home, setHome] = state(() => {
+      try {
+        const d = JSON.parse(localStorage.getItem("home-v1"));
+        if (d?.songs?.length && d.artists?.length) return d;
+      } catch {}
+      return { songs: [], artists: [] };
+    }),
     [page, setPage] = state(
       location.hash.startsWith("#search/")
         ? location.hash.slice(1)
@@ -180,6 +214,9 @@ function App({ user }) {
     [duration, length] = state(0),
     [shuffle, mix] = state(false),
     [repeat, loop] = state(0);
+  const [moments, storeMoments] = saved("moments:" + (user?.id || "guest"), []);
+  const [section, mark] = state(null),
+    jump = ref(null);
   const [panel, show] = state(""),
     [menu, options] = state(null),
     [notice, say] = state(""),
@@ -260,7 +297,7 @@ function App({ user }) {
       send({}).catch(() => {});
     };
   }, [discord, playing, track?.id]);
-  const score = useScore(track, duration);
+  const score = useScore(track, duration, panel === "Lyrics");
   useSound(audio, prefs);
   effect(() => {
     if (!deadline) return;
@@ -295,6 +332,55 @@ function App({ user }) {
     }))
       navigator.mediaSession.setActionHandler(name, fn);
   }, [track, queue, idx, playing, shuffle, duration, busy]);
+  function saveMoment() {
+    if (!duration || !track) return;
+    const at = audio.current.currentTime;
+    if (
+      moments.some((x) => x.track.id === track.id && Math.abs(x.at - at) < 1)
+    ) {
+      toast("Already bookmarked");
+      return;
+    }
+    const position =
+      at + (Number(localStorage.getItem("offset:" + track.id)) || 0);
+    const line = score.lyrics?.plain
+      ? null
+      : score.lyrics?.lines?.findLast((l) => l.at <= position)?.text;
+    storeMoments(
+      [
+        { track, at, line: line?.slice(0, 160), key: crypto.randomUUID() },
+        ...moments,
+      ].slice(0, 200),
+    );
+    toast("Saved at " + fmt(at) + " · Saved moments");
+  }
+  function markLoop() {
+    const pos = audio.current.currentTime;
+    if (!duration) return;
+    if (!section) {
+      mark({ from: pos });
+      toast("Start set · Choose the end of the loop");
+    } else if (section.to) mark(null);
+    else if (Math.abs(section.from - pos) < 0.5) {
+      mark(null);
+      toast("Loop cleared");
+    } else {
+      const from = Math.min(section.from, pos);
+      mark({ from, to: Math.max(section.from, pos) });
+      seek(from);
+    }
+  }
+  effect(() => {
+    if (!section?.to || !playing) return;
+    const a = audio.current;
+    let frame;
+    const watch = () => {
+      if (a.currentTime >= section.to) a.currentTime = section.from;
+      frame = requestAnimationFrame(watch);
+    };
+    watch();
+    return () => cancelAnimationFrame(frame);
+  }, [section, playing]);
   async function overlay(on) {
     await window.desktop.mini(on);
     compact(on);
@@ -355,6 +441,10 @@ function App({ user }) {
       .then((d) => {
         if (!d.songs.length || !d.artists.length) throw Error();
         setHome(d);
+        setSlide((i) => (i < d.artists.length ? i : 0));
+        try {
+          localStorage.setItem("home-v1", JSON.stringify(d));
+        } catch {}
         if (!lists)
           edit(
             (prev) =>
@@ -374,8 +464,12 @@ function App({ user }) {
               ),
           );
       })
-      .catch(() =>
-        fail("Could not load YouTube Music. Check your connection and reload."),
+      .catch(
+        () =>
+          !home.songs.length &&
+          fail(
+            "Could not load YouTube Music. Check your connection and reload.",
+          ),
       );
     return () => window.removeEventListener("hashchange", change);
   }, []);
@@ -414,31 +508,32 @@ function App({ user }) {
           ? home.songs
           : null);
   effect(() => {
-    if (!visible?.length) return;
-    const a = setTimeout(() => {
-      warm(visible[0]);
-      warm(visible[1]);
-      warm(visible[2]);
-    }, 60);
-    const c = setTimeout(() => {
-      warm(visible[4]);
-      warm(visible[5]);
-    }, 5400);
-    const b = setTimeout(() => {
-      warm(visible[3]);
-      warm(visible[4]);
-    }, 2750);
+    if (!visible?.length || !navigator.onLine) return;
+    let timer,
+      alive = true,
+      attempts = 0;
+    const queue = visible
+      .slice(0, 6)
+      .filter((t) => !t.local && !has(offline.tracks, t));
+    async function run() {
+      const batch = queue.splice(0, 3);
+      const accepted = await Promise.all(batch.map((t) => warm(t)));
+      if (!alive) return;
+      queue.unshift(...batch.filter((_, i) => !accepted[i]));
+      if (queue.length && ++attempts < 12)
+        timer = setTimeout(run, accepted.every(Boolean) ? 200 : 950);
+    }
+    run();
     return () => {
-      clearTimeout(a);
-      clearTimeout(b);
-      clearTimeout(c);
+      alive = false;
+      clearTimeout(timer);
     };
   }, [visible?.[0]?.id, page]);
   effect(() => {
     if (!playing || shuffle || repeat === 2) return;
     const next = queue[idx + 1] || (repeat ? queue[0] : null);
-    const n = setTimeout(() => warm(next, true), 80);
-    return () => clearTimeout(n);
+    if (!has(offline.tracks, next)) warm(next, true);
+    warm(queue[idx + 2]);
   }, [playing, idx, queue, shuffle, repeat]);
   effect(() => {
     if (page !== "Home" || !featured?.id) return;
@@ -451,7 +546,7 @@ function App({ user }) {
     );
     return () => clearTimeout(handle);
   }, [page, featured?.id]);
-  async function start(q, n = 0, auto = false) {
+  async function start(q, n = 0, auto = false, from = 0) {
     if (!q.length) {
       toast("No available songs");
       return;
@@ -459,13 +554,17 @@ function App({ user }) {
     const seq = ++serial.current,
       a = audio.current,
       t = q[n];
+    mark(null);
+    jump.current = from;
     a.pause();
+    if (t.local || has(offline.tracks, t)) {
+      a.removeAttribute("src");
+      a.load();
+    }
     if (objectURL.current) {
       URL.revokeObjectURL(objectURL.current);
       objectURL.current = null;
     }
-    a.removeAttribute("src");
-    a.load();
     tick(0);
     length(0);
     loading(true);
@@ -480,7 +579,10 @@ function App({ user }) {
         if (!blob) throw Error();
         objectURL.current = URL.createObjectURL(blob);
         a.src = objectURL.current;
-      } else a.src = "/api/audio/" + t.id;
+      } else {
+        if (t.local) throw Error();
+        a.src = "/api/audio/" + t.id;
+      }
       await a.play();
     } catch {
       if (seq === serial.current) {
@@ -496,6 +598,7 @@ function App({ user }) {
   function toggle() {
     const a = audio.current;
     if (busy) {
+      jump.current = null;
       serial.current++;
       a.pause();
       a.removeAttribute("src");
@@ -557,6 +660,14 @@ function App({ user }) {
       }
       if (e.target.tagName === "INPUT" || creating || importing) return;
       if (e.ctrlKey || e.altKey || e.metaKey || mini) return;
+      if (e.key === "b" && !(prefs.keys || "").includes("b")) {
+        saveMoment();
+        return;
+      }
+      if (e.key === "r" && !(prefs.keys || "").includes("r")) {
+        markLoop();
+        return;
+      }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
         const d = e.key === "ArrowRight" ? 1 : -1;
@@ -761,6 +872,56 @@ function App({ user }) {
     );
   }
   function content() {
+    if (page === "Saved moments")
+      return (
+        <>
+          <h1>Saved moments</h1>
+          <p>
+            Pick up from a favorite word, chorus or solo. Bookmarks stay on this
+            device.
+          </p>
+          {!moments.length && (
+            <div className="emptyMoment">
+              <Bookmark />
+              <h2>Save a moment as you listen</h2>
+              <p>Open the player and choose the bookmark icon.</p>
+            </div>
+          )}
+          {moments.map((m) => (
+            <div key={m.key} className="row moment" {...anticipate(m.track)}>
+              <button onClick={() => start([m.track], 0, false, m.at)}>
+                <Cover item={m.track} />
+              </button>
+              <div className="info">
+                <button
+                  className="title"
+                  onClick={() => start([m.track], 0, false, m.at)}
+                >
+                  {m.track.name}
+                </button>
+                <small>
+                  {m.track.artists[0]?.name}
+                  {m.line ? " · " + m.line : ""}
+                </small>
+              </div>
+              <button
+                className="outline"
+                onClick={() => start([m.track], 0, false, m.at)}
+              >
+                <Play />
+                {fmt(m.at)}
+              </button>
+              <B
+                i={X}
+                label="Delete bookmark"
+                onClick={() =>
+                  storeMoments(moments.filter((x) => x.key !== m.key))
+                }
+              />
+            </div>
+          ))}
+        </>
+      );
     if (page === "On this device")
       return (
         <>
@@ -801,7 +962,14 @@ function App({ user }) {
       return (
         <>
           <div className={"hero slide" + slide} key={slide}>
-            <img src={featured.img.replace(/=w\d+-h\d+/, "=w1500-h625")} />
+            <img
+              fetchPriority="high"
+              src={featured.img.replace(/=w\d+-h\d+/, "=w1200-h550")}
+              onError={(e) => {
+                if (e.currentTarget.src !== featured.img)
+                  e.currentTarget.src = featured.img;
+              }}
+            />
             <div className="feature">
               <label>
                 <AudioLines /> Artist spotlight
@@ -844,12 +1012,17 @@ function App({ user }) {
               ))}
             </div>
           </div>
-          <div className="rack mix">
+          <div className="stations">
             <button
-              className="primary"
+              className="radioTile"
               onClick={() => radio(likes[0] || recent[0] || home.songs[0])}
             >
-              <Radio /> My radio
+              <span className="dial">
+                <Radio />
+              </span>
+              <span>
+                My radio<small>From your favorites</small>
+              </span>
             </button>
             {["Daily mix", "On repeat", "Discover more"].map((name, i) => {
               const arr = [
@@ -867,11 +1040,26 @@ function App({ user }) {
                   onClick={() => (i === 1 ? start(arr) : radio(seed))}
                 >
                   <Cover item={i === 1 ? arr[0] : seed} />
-                  {name}
+                  <span>
+                    {name}
+                    <small>
+                      {i === 1
+                        ? "Play recent picks"
+                        : seed.artists[0]?.name || "Similar artists"}
+                    </small>
+                  </span>
                 </button>
               );
             })}
           </div>
+          {queue.length > 0 && queue[idx + 1] && (
+            <button className="nextCard" onClick={() => show("Queue")}>
+              <CornerDownRight /> Up next <Cover item={queue[idx + 1]} />
+              <strong>{queue[idx + 1].name}</strong> ·{" "}
+              {queue[idx + 1].artists[0]?.name}
+              <ListMusic />
+            </button>
+          )}
           <Rail title="Quick picks">{cards(home.songs)}</Rail>
           <Rail title="Popular artists">{cards(home.artists, "artist")}</Rail>
           {recent.length > 0 && (
@@ -1326,6 +1514,19 @@ function App({ user }) {
             </div>
           </div>
           <div className="tools">
+            <B
+              label="Bookmark position"
+              className="bookmark"
+              i={
+                moments.some(
+                  (x) => x.track.id === track.id && Math.abs(x.at - time) < 1,
+                )
+                  ? BookmarkCheck
+                  : Bookmark
+              }
+              disabled={!duration}
+              onClick={saveMoment}
+            />
             {drawer("Lyrics", MicVocal)}
             {drawer("Queue", ListMusic)}
             <B
@@ -1374,11 +1575,22 @@ function App({ user }) {
             remember([track, ...without(recent, track)].slice(0, 80));
         }}
         onPause={() => play(false)}
+        onLoadedMetadata={(e) => {
+          if (jump.current) {
+            e.target.currentTime = jump.current;
+            jump.current = null;
+          }
+        }}
         onTimeUpdate={(e) => tick(e.target.currentTime)}
         onDurationChange={(e) => {
           if (Number.isFinite(e.target.duration)) length(e.target.duration);
         }}
-        onEnded={() => skip(1, true)}
+        onEnded={() => {
+          if (section?.to) {
+            seek(section.from);
+            audio.current.play();
+          } else skip(1, true);
+        }}
       />
       <section className={panel === "Friends" ? "panel" : "socialDock"}>
         {panel === "Friends" && (
@@ -1475,7 +1687,32 @@ function App({ user }) {
                     </button>
                     {drawer("Lyrics", MicVocal)}
                     {heart(track)}
+                    <B
+                      i={Bookmark}
+                      disabled={!duration}
+                      label="Save this moment"
+                      onClick={saveMoment}
+                    />
+                    <B
+                      i={Repeat2}
+                      disabled={!duration}
+                      active={!!section}
+                      label={
+                        section?.to
+                          ? "Clear loop"
+                          : section
+                            ? "Set loop end"
+                            : "Set loop start"
+                      }
+                      onClick={markLoop}
+                    />
                   </div>
+                  {section && (
+                    <button className="loopRange" onClick={() => mark(null)}>
+                      A {fmt(section.from)} · B{" "}
+                      {section.to ? fmt(section.to) : "…"}　×
+                    </button>
+                  )}
                 </div>
                 {panel === "Lyrics" && (
                   <Lyrics

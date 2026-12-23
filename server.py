@@ -265,6 +265,29 @@ def lyrics(title, name, duration):
     ]
 
 
+from providers import lookup
+
+cached_lookup = memo(lookup)
+
+
+@app.get("/api/provider/{provider}/{video}")
+def provider_lyrics(
+    provider: str,
+    video: str,
+    title: str = Query(max_length=250),
+    name: str = Query(max_length=150),
+    duration: int = Query(gt=0, lt=43200),
+    album: str = Query("", max_length=250),
+):
+    media(video)
+    if provider not in ("ttml", "qq", "netease", "youtube", "ovh", "kugou"):
+        raise HTTPException(404)
+    try:
+        return cached_lookup(provider, video, title, name, duration, album) or {}
+    except Exception:
+        return {}
+
+
 AMLL = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/"
 
 

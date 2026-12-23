@@ -14,6 +14,11 @@ export function Cover({ item }) {
   return (
     <img
       alt=""
+      style={{
+        "--artHue":
+          (item.name || "").split("").reduce((n, c) => n + c.charCodeAt(0), 0) %
+          360,
+      }}
       src={urls[Math.min(step, urls.length - 1)]}
       onError={() => {
         if (step < urls.length - 1) set(step + 1);

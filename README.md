@@ -6,7 +6,17 @@ Stillwave is a desktop music player with no ads or subscription and optional clo
 
 ![Stillwave home screen](docs/home.png)
 
-## New in 1.3
+## New in 1.4
+
+**Lyrics sources.** Open Lyrics to check Better Lyrics (TTML and QQ Music), NetEase, KuGou, YouTube Music and Lyrics.ovh in addition to AMLL and LRCLIB. The selector lists successful matches with timing detail. When YouTube supplies a credit such as Musixmatch, the menu shows it. Auto prioritizes imported lyrics, then word-level sources, followed by timed lines and plain text. A stored choice takes precedence when available. External catalogs can lack a song, match another version, return partial results, or change availability. The Better Lyrics integration uses only publicly cached results.
+
+Opening Lyrics on an online song sends relevant title, artist, album, duration or video ID to these providers for matching. Results are cached on the device. Local files skip provider lookups. The GitHub-based AMLL catalog, local alignment and LRCLIB still run independently. See [Better Lyrics providers](https://docs.betterlyrics.org/docs/providers) and [cache access](https://docs.betterlyrics.org/docs/authentication).
+
+**Saved moments.** Press B to bookmark the playhead. Reopen Saved moments from the sidebar to play from that point. The last 200 bookmarks, with a matching line when available, are saved in the current account's local browser storage. Press R to set A, R again at least half a second later to loop, then R to clear. These keys yield to any custom bindings. Both tools are also in the expanded player.
+
+**Faster starts.** The home page can display the last successful result while refreshing. Stillwave retries busy preparation slots for up to six likely tracks, reserves one extra worker for pointer or keyboard intent, and serves prepared opening bytes directly from memory. Actual first-play time depends on provider readiness and network speed.
+
+## Library and player
 
 - **Lyrics** automatically checks the [AMLL community collection](https://github.com/amll-dev/amll-ttml-db) for a title and artist match with plausible timing. The metadata index and matching TTML files are retrieved from GitHub and cached locally. Select LRCLIB or import your own TTML, enhanced LRC, QRC, SRT, RichSync JSON or plain text. The [Braccato parsers](https://github.com/better-lyrics/braccato) handle structured formats. Timed syllables drive the word highlight. Translations and romanization depend on the source. Local files, source preferences and timing adjustments stay on this device. Use Forget file to remove an imported lyric.
 - **Mini player** opens an always-on-top lyrics window from Lyrics or Now playing. Escape restores the main window.
@@ -28,9 +38,9 @@ For faster starts, Stillwave may fetch up to 256 KiB from the opening of a likel
 Choose a dedicated installation directory separate from source code and personal files. To run without installing, extract the portable ZIP to a new folder and launch Stillwave.exe. It stores data in your Windows profile.
 
 1. Download the x64 setup executable from [Releases](https://github.com/veki34715-create/Stillwave/releases).
-2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.3.0.txt file.
+2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.4.0.txt file.
 
-       Get-FileHash .\Stillwave-Setup-1.3.0-x64.exe -Algorithm SHA256
+       Get-FileHash .\Stillwave-Setup-1.4.0-x64.exe -Algorithm SHA256
 
 3. Open Stillwave from the Start menu. An internet connection is required for streaming and cloud features. The installer bundles Electron, Python, Node.js, yt-dlp and audio decoding libraries. No separate development tools are needed.
 
@@ -88,7 +98,7 @@ The home selection and three editable starter playlists are curated. Likes, foll
 
 ## Checks
 
-Run `node --test test_score.js` and `python -m unittest test_imports test_timing test_playback` with the virtual environment active. For the live smoke test, install playwright in the same environment, have Edge installed and start the server, then run `python test_ui.py` and `python test_studio.py`. It uses a fresh browser context, plays a real track, and writes desktop, mobile and artist screenshots. Provider changes can affect this test.
+Run `node --test test_score.js` and `python -m unittest test_imports test_timing test_playback test_providers` with the virtual environment active. For the live smoke test, install playwright in the same environment, have Edge installed and start the server, then run `python test_ui.py` and `python test_studio.py`. It uses a fresh browser context, plays a real track, and writes desktop, mobile and artist screenshots. Provider changes can affect this test.
 
 ## Contributing
 
