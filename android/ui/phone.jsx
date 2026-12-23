@@ -232,7 +232,11 @@ function Phone({ user }) {
     [name, type] = state(""),
     [group, groupBy] = state("Songs"),
     [adding, loading] = state(false);
-  const [dismissed, dismiss] = saved("github-prompt", false),
+  const [dismissed, setDismissed] = state(() => native.starDismissed()),
+    dismiss = () => {
+      native.dismissStar();
+      setDismissed(true);
+    },
     [likes, like] = saved("device-likes", []),
     [lists, edit] = saved("device-lists", []),
     [order, queue] = saved("device-queue", []),
@@ -469,13 +473,13 @@ function Phone({ user }) {
         <button
           onClick={() => {
             native.github(false);
-            dismiss(true);
+            dismiss();
           }}
         >
           Star on GitHub <ArrowUpRight />
         </button>
       </div>
-      <button aria-label="Dismiss GitHub prompt" onClick={() => dismiss(true)}>
+      <button aria-label="Dismiss GitHub prompt" onClick={() => dismiss()}>
         <X />
       </button>
     </div>

@@ -105,6 +105,8 @@ public final class MainActivity extends Activity {
     final class Controls {
         @JavascriptInterface public String library(){return prefs.getString("songs","[]");}
         @JavascriptInterface public String state(){return Player.snapshot;}
+        @JavascriptInterface public boolean starDismissed(){return prefs.getBoolean("starDismissed",false);}
+        @JavascriptInterface public void dismissStar(){prefs.edit().putBoolean("starDismissed",true).commit();}
         @JavascriptInterface public void github(boolean release){open(REPO+(release?"/releases/latest":""));}
         @JavascriptInterface public void online(String id){if(id.matches("[a-zA-Z0-9_-]{11}"))open("https://music.youtube.com/watch?v="+id);}
         @JavascriptInterface public void search(String q){if(q.length()<=200)open("https://music.youtube.com/search?q="+enc(q));}

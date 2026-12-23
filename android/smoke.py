@@ -71,6 +71,24 @@ def find(label, tap=True, tries=5, hold=False):
     return False
 
 
+def check_dismissal():
+    for _ in range(6):
+        items = tree()
+        labels = " ".join(
+            x.get("text", "") + " " + x.get("content-desc", "") for x in items
+        )
+        if (
+            "Add music" in labels
+            and "On this phone" in labels
+            and "Dismiss GitHub prompt" not in labels
+            and "Enjoying Stillwave" not in labels
+        ):
+            print("Loaded home without prompt", flush=True)
+            return
+        time.sleep(1)
+    raise AssertionError(labels)
+
+
 def launch():
     shell("am", "start", "-W", "-n", APP + "/.MainActivity")
     time.sleep(5)
@@ -92,11 +110,12 @@ try:
     launch()
     snap("home")
     assert find("Dismiss GitHub prompt", tries=9)
+    check_dismissal()
     shell("am", "force-stop", APP)
     launch()
     assert find("Add music", False)
+    check_dismissal()
     snap("dismissed")
-    assert not find("Star on GitHub", False, 1)
     assert find("Add music")
     snap("picker")
     if not find("Silence", False, tries=2):
