@@ -338,7 +338,7 @@ nav button,
 .active svg {
   color: var(--accent);
 }
-input:not([type="range"]),
+input:not([type="range"]):not([hidden]),
 select {
   display: block;
   background: var(--card);
