@@ -1,3 +1,18 @@
+import { useOffline } from "./offline.js";
+import { Download, FolderOpen } from "lucide-react";
+import { useScore } from "./useScore.js";
+import { Studio, useSound } from "./Studio.jsx";
+import { Social } from "./Social.jsx";
+import {
+  Users,
+  Link2,
+  Radio,
+  ArrowUp,
+  ArrowDown,
+  PictureInPicture2,
+  PlaySquare,
+  SlidersHorizontal,
+} from "lucide-react";
 import Lyrics from "./Lyrics.jsx";
 import { Account, Root, useLibrary } from "./cloud.jsx";
 import { Cover, ImportList, NewList } from "./library.jsx";
@@ -53,9 +68,9 @@ const get = async (path) => {
   if (!r.ok) throw Error("Unavailable");
   return r.json();
 };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
 const warm = (t, buffer = false) => {
-  if (t?.id)
+  if (t?.id && !t.local)
     fetch("/api/" + (buffer ? "next/" : "warm/") + t.id).catch(() => {});
 };
 let intent;
@@ -78,6 +93,7 @@ const nav = [
   ["Discover", Compass],
   ["Liked Songs", Heart],
   ["Recently Played", History],
+  ["On this device", Download],
   ["Albums", Disc3],
   ["Artists", MicVocal],
 ];
@@ -152,8 +168,12 @@ function App({ user }) {
     [lists, edit] = field("lists"),
     [dark, theme] = saved("dark", false),
     [vol, volume] = saved("vol", 0.72);
-  const [queue, setQueue] = state([]),
-    [idx, index] = state(0),
+  const sessionKey = "queue:" + (user?.id || "guest");
+  const [restored] = state(() =>
+    JSON.parse(localStorage.getItem(sessionKey) || "null"),
+  );
+  const [queue, setQueue] = state(restored?.songs || []),
+    [idx, index] = state(restored?.index || 0),
     [playing, play] = state(false),
     [busy, loading] = state(false),
     [time, tick] = state(0),
@@ -163,7 +183,19 @@ function App({ user }) {
   const [panel, show] = state(""),
     [menu, options] = state(null),
     [notice, say] = state(""),
-    [lyrics, setLyrics] = state(null);
+    [prefs, setPrefs] = saved("sound-v1", {
+      rate: 1,
+      vinyl: false,
+      eq: [0, 0, 0, 0, 0],
+      still: false,
+      color: "",
+      size: 100,
+    }),
+    [mini, compact] = state(false),
+    [deadline, sleep] = state(0),
+    [filter, filterBy] = state(""),
+    [order, sort] = state("Default"),
+    [history, historySet] = saved("search-" + (user?.id || "guest"), []);
   const audio = ref(),
     serial = ref(0),
     main = ref(),
@@ -173,6 +205,126 @@ function App({ user }) {
     featured = home.artists[slide],
     [kind, id] = page.split("/"),
     playlist = lists?.find((x) => x.id === id);
+  const offline = useOffline(user?.id || "guest"),
+    files = ref(),
+    objectURL = ref();
+  effect(
+    () => () => {
+      if (objectURL.current) URL.revokeObjectURL(objectURL.current);
+    },
+    [],
+  );
+  effect(() => {
+    try {
+      if (!prefs.restore || !queue.length) localStorage.removeItem(sessionKey);
+      else {
+        const from = Math.max(0, idx - 50);
+        localStorage.setItem(
+          sessionKey,
+          JSON.stringify({
+            songs: queue.slice(from, idx + 151),
+            index: idx - from,
+          }),
+        );
+      }
+    } catch {
+      toast("Unable to save this queue");
+    }
+  }, [queue, idx, prefs.restore]);
+  const [discord, connect] = saved("discord:" + (user?.id || "guest"), "");
+  effect(() => {
+    if (!window.desktop || !discord || !playing || track?.local) return;
+    const send = (body) =>
+      fetch("/api/presence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    let alive = true;
+    send({
+      client: discord,
+      title: track.name,
+      artist: track.artists[0]?.name || "",
+    })
+      .then((r) => {
+        if (!r.ok) throw Error();
+      })
+      .catch(() => {
+        if (alive)
+          toast(
+            "Discord unavailable. Check your application ID and desktop client.",
+          );
+      });
+    return () => {
+      alive = false;
+      send({}).catch(() => {});
+    };
+  }, [discord, playing, track?.id]);
+  const score = useScore(track, duration);
+  useSound(audio, prefs);
+  effect(() => {
+    if (!deadline) return;
+    const id = setTimeout(() => {
+      audio.current.pause();
+      sleep(0);
+      toast("Sleep timer finished");
+    }, deadline - Date.now());
+    return () => clearTimeout(id);
+  }, [deadline]);
+  effect(() => {
+    filterBy("");
+    sort("Default");
+    if (kind === "search" && id) {
+      const q = decodeURIComponent(id);
+      historySet((old) => [q, ...old.filter((x) => x !== q)].slice(0, 12));
+    }
+  }, [page]);
+  effect(() => {
+    if (!navigator.mediaSession || !track) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.name,
+      artist: track.artists.map((x) => x.name).join(", "),
+      album: track.album?.name || "",
+    });
+    for (const [name, fn] of Object.entries({
+      nexttrack: () => skip(1),
+      previoustrack: () => skip(-1),
+      play: () => !playing && toggle(),
+      pause: () => playing && toggle(),
+      seekto: (d) => seek(d.seekTime),
+    }))
+      navigator.mediaSession.setActionHandler(name, fn);
+  }, [track, queue, idx, playing, shuffle, duration, busy]);
+  async function overlay(on) {
+    await window.desktop.mini(on);
+    compact(on);
+    show(on ? "Lyrics" : "");
+    setMobile(false);
+  }
+  async function radio(t) {
+    options(null);
+    toast("Building radio…");
+    try {
+      const tracks = await get("radio/" + t.id);
+      const q = [t, ...tracks.filter((x) => x.id !== t.id)];
+      if (q.length < 2) throw Error();
+      start(q);
+      show("Queue");
+    } catch {
+      toast("Radio unavailable for this track");
+    }
+  }
+  function move(i, to) {
+    let a = [...(queue.length ? queue : home.songs)];
+    const [item] = a.splice(i, 1);
+    if (to >= 0) a.splice(to, 0, item);
+    let next = idx;
+    if (i === idx) next = to;
+    else if (i < idx && (to < 0 || to >= idx)) next--;
+    else if (i > idx && to >= 0 && to <= idx) next++;
+    setQueue(a);
+    index(next);
+  }
   function toast(s) {
     say(s);
     clearTimeout(timer.current);
@@ -187,6 +339,10 @@ function App({ user }) {
     setQ(p.startsWith("search/") ? decodeURIComponent(p.slice(7)) : "");
   }
   function artist(a) {
+    if (a.name === "On this device") {
+      go("On this device");
+      return;
+    }
     go(a.id ? "artist/" + a.id : "search/" + encodeURIComponent(a.name));
   }
   effect(() => {
@@ -304,17 +460,27 @@ function App({ user }) {
       a = audio.current,
       t = q[n];
     a.pause();
+    if (objectURL.current) {
+      URL.revokeObjectURL(objectURL.current);
+      objectURL.current = null;
+    }
     a.removeAttribute("src");
     a.load();
     tick(0);
     length(0);
     loading(true);
-    setLyrics(null);
+
     play(false);
     setQueue(q);
     index(n);
     try {
-      a.src = "/api/audio/" + t.id;
+      if (has(offline.tracks, t)) {
+        const blob = await offline.blob(t.id);
+        if (seq !== serial.current) return;
+        if (!blob) throw Error();
+        objectURL.current = URL.createObjectURL(blob);
+        a.src = objectURL.current;
+      } else a.src = "/api/audio/" + t.id;
       await a.play();
     } catch {
       if (seq === serial.current) {
@@ -353,7 +519,19 @@ function App({ user }) {
     let n = idx + d;
     if (shuffle && d > 0 && q.length > 1)
       n = (idx + 1 + Math.floor(Math.random() * (q.length - 1))) % q.length;
-    if (auto && n >= q.length && !repeat) return;
+    if (auto && n >= q.length && !repeat) {
+      if (prefs.autoplay && !track.local) {
+        const seq = serial.current;
+        get("radio/" + track.id)
+          .then((result) => {
+            const extra = result.filter((x) => !has(q, x));
+            if (extra.length && seq === serial.current && audio.current.ended)
+              start([...q, ...extra], q.length, true);
+          })
+          .catch(() => toast("No more recommendations"));
+      }
+      return;
+    }
     start(q, (n + q.length) % q.length, auto);
   }
   function seek(n) {
@@ -363,31 +541,13 @@ function App({ user }) {
     }
   }
   effect(() => {
-    if (!duration || !track || busy) return;
-    let active = true;
-    async function load() {
-      const p = new URLSearchParams({
-        name: track.artists[0]?.name || "",
-        title: track.name,
-        duration: Math.round(duration),
-      });
-      try {
-        while (active) {
-          let d = await get("lyrics/" + track.id + "?" + p);
-          if (!active) return;
-          setLyrics(d);
-          if (!d.pending) return;
-          await wait(1100);
-        }
-      } catch {
-        if (active) setLyrics({ lines: [] });
-      }
-    }
-    load();
-    return () => (active = false);
-  }, [duration, track?.id, busy]);
-  effect(() => {
     const key = (e) => {
+      if (e.target.closest("input,textarea,select") && e.key !== "Escape")
+        return;
+      if (mini && e.key === "Escape") {
+        overlay(false);
+        return;
+      }
       if (e.key === "Escape") {
         importOpen(false);
         create(null);
@@ -396,6 +556,20 @@ function App({ user }) {
         setMobile(false);
       }
       if (e.target.tagName === "INPUT" || creating || importing) return;
+      if (e.ctrlKey || e.altKey || e.metaKey || mini) return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        const d = e.key === "ArrowRight" ? 1 : -1;
+        e.shiftKey
+          ? skip(d)
+          : seek(Math.min(duration, Math.max(0, time + d * 5)));
+      }
+      if (e.key.toLowerCase() === (prefs.keys || "lqm")[0])
+        show(panel === "Lyrics" ? "" : "Lyrics");
+      if (e.key.toLowerCase() === (prefs.keys || "lqm")[1])
+        show(panel === "Queue" ? "" : "Queue");
+      if (e.key.toLowerCase() === (prefs.keys || "lqm")[2])
+        volume(vol ? 0 : 0.72);
       if (e.key === " " && e.target.tagName !== "BUTTON") {
         e.preventDefault();
         toggle();
@@ -413,23 +587,28 @@ function App({ user }) {
     options(null);
   }
   function finishList(name) {
-    const { t } = creating;
+    const { t, rename } = creating;
     create(null);
     if (!name) return;
+    if (rename) {
+      edit(lists.map((x) => (x.id === rename.id ? { ...x, name } : x)));
+      return;
+    }
     const l = { id: Date.now().toString(), name, songs: t ? [t] : [] };
     edit([...(lists || []), l]);
     options(null);
     if (!t) go("list/" + l.id);
     else toast("Added to " + name);
   }
-  const heart = (t) => (
-    <B
-      i={Heart}
-      label={has(likes, t) ? "Unlike" : "Like"}
-      active={has(likes, t)}
-      onClick={() => like(flip(likes, t))}
-    />
-  );
+  const heart = (t) =>
+    t.local ? null : (
+      <B
+        i={Heart}
+        label={has(likes, t) ? "Unlike" : "Like"}
+        active={has(likes, t)}
+        onClick={() => like(flip(likes, t))}
+      />
+    );
   const more = (t) => (
     <B
       label={"Options for " + t.name}
@@ -535,7 +714,30 @@ function App({ user }) {
           )}
           {heart(t)}
           <small>{t.duration}</small>
-          {more(t)}
+          {q ? (
+            <>
+              <B
+                label="Move up"
+                i={ArrowUp}
+                disabled={!i}
+                onClick={() => move(i, i - 1)}
+              />
+              <B
+                label="Move down"
+                i={ArrowDown}
+                disabled={i === arr.length - 1}
+                onClick={() => move(i, i + 1)}
+              />
+              <B
+                label="Remove from queue"
+                disabled={idx === i}
+                i={X}
+                onClick={() => move(i, -1)}
+              />
+            </>
+          ) : (
+            more(t)
+          )}
         </div>
       ))
     ) : (
@@ -559,6 +761,36 @@ function App({ user }) {
     );
   }
   function content() {
+    if (page === "On this device")
+      return (
+        <>
+          <h1>On this device</h1>
+          <p>
+            These copies stay on this device until you remove them. Only save
+            music you have permission to keep.
+          </p>
+          <input
+            hidden
+            ref={files}
+            type="file"
+            accept="audio/*"
+            multiple
+            onChange={async (e) => {
+              try {
+                await offline.loadFiles([...e.target.files]);
+                toast("Audio added");
+              } catch {
+                toast("Could not save audio");
+              }
+              e.target.value = "";
+            }}
+          />
+          <button className="primary" onClick={() => files.current.click()}>
+            <FolderOpen /> Add audio files
+          </button>
+          {rows(offline.tracks)}
+        </>
+      );
     if (error)
       return (
         <p>
@@ -612,6 +844,34 @@ function App({ user }) {
               ))}
             </div>
           </div>
+          <div className="rack mix">
+            <button
+              className="primary"
+              onClick={() => radio(likes[0] || recent[0] || home.songs[0])}
+            >
+              <Radio /> My radio
+            </button>
+            {["Daily mix", "On repeat", "Discover more"].map((name, i) => {
+              const arr = [
+                ...new Map(
+                  [...(i === 1 ? recent : likes), ...home.songs, ...recent].map(
+                    (x) => [x.id, x],
+                  ),
+                ).values(),
+              ];
+              const day = Math.floor(Date.now() / 86400000);
+              const seed = arr[(day + i * 3) % arr.length];
+              return (
+                <button
+                  key={name}
+                  onClick={() => (i === 1 ? start(arr) : radio(seed))}
+                >
+                  <Cover item={i === 1 ? arr[0] : seed} />
+                  {name}
+                </button>
+              );
+            })}
+          </div>
           <Rail title="Quick picks">{cards(home.songs)}</Rail>
           <Rail title="Popular artists">{cards(home.artists, "artist")}</Rail>
           {recent.length > 0 && (
@@ -623,6 +883,19 @@ function App({ user }) {
       return (
         <>
           <h1>Discover</h1>
+          {!!history.length && (
+            <div className="rack mix">
+              {history.map((h) => (
+                <button
+                  key={h}
+                  onClick={() => go("search/" + encodeURIComponent(h))}
+                >
+                  {h}
+                </button>
+              ))}
+              <button onClick={() => historySet([])}>Clear searches</button>
+            </div>
+          )}
           <div className="genres">
             {[
               "Pop",
@@ -664,7 +937,20 @@ function App({ user }) {
       page === "Liked Songs" ||
       page === "Recently Played"
     ) {
-      let arr = playlist?.songs || (page === "Liked Songs" ? likes : recent);
+      let arr = (
+        playlist?.songs || (page === "Liked Songs" ? likes : recent)
+      ).filter((t) =>
+        [t.name, ...t.artists.map((x) => x.name)]
+          .join(" ")
+          .toLowerCase()
+          .includes(filter.toLowerCase()),
+      );
+      if (order === "Title") arr.sort((a, b) => a.name.localeCompare(b.name));
+      if (order === "Artist")
+        arr.sort((a, b) =>
+          (a.artists[0]?.name || "").localeCompare(b.artists[0]?.name || ""),
+        );
+      if (order === "Reverse") arr.reverse();
       return (
         <>
           <h1>{playlist?.name || decodeURIComponent(page)}</h1>
@@ -681,6 +967,62 @@ function App({ user }) {
                   }
                 }}
               />
+            )}
+          </div>
+          <div className="rack mix">
+            <input
+              aria-label="Filter tracks"
+              placeholder="Find in this list"
+              value={filter}
+              onChange={(e) => filterBy(e.target.value)}
+            />
+            <select
+              aria-label="Sort tracks"
+              value={order}
+              onChange={(e) => sort(e.target.value)}
+            >
+              {["Default", "Title", "Artist", "Reverse"].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+            {playlist && (
+              <button
+                onClick={() => {
+                  create({ rename: playlist });
+                }}
+              >
+                Rename
+              </button>
+            )}
+            {playlist?.songs.length > 0 && (
+              <button
+                onClick={() => {
+                  const songs = playlist.songs
+                    .filter((t) => !t.local)
+                    .map((t) => ({
+                      id: t.id,
+                      name: t.name,
+                      artist: t.artists[0]?.name || "",
+                    }));
+                  const file = new Blob(
+                    [
+                      JSON.stringify({
+                        format: "stillwave1",
+                        name: playlist.name,
+                        songs,
+                      }),
+                    ],
+                    { type: "application/json" },
+                  );
+                  const a = document.createElement("a");
+                  a.href = URL.createObjectURL(file);
+                  a.download = "Playlist.stillwave";
+                  a.click();
+                  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+                }}
+              >
+                Export to share
+              </button>
             )}
           </div>
           {rows(arr)}
@@ -794,7 +1136,15 @@ function App({ user }) {
     />
   );
   return (
-    <div className={dark ? "app dark" : "app"}>
+    <div
+      className={[
+        "app",
+        dark ? "dark" : "",
+        mini ? "mini" : "",
+        prefs.still ? "still" : "",
+      ].join(" ")}
+      style={{ "--red": prefs.color || undefined, "--scale": prefs.size / 100 }}
+    >
       {mobile && <div className="veil" onClick={() => setMobile(false)} />}
       <aside className={mobile ? "open" : ""}>
         <button className="brand" onClick={() => go("Home")}>
@@ -835,6 +1185,24 @@ function App({ user }) {
           </B>
         ))}
         <div className="spacer" />
+        <B
+          i={Users}
+          onClick={() => {
+            setMobile(false);
+            show("Friends");
+          }}
+        >
+          Friends
+        </B>
+        <B
+          i={SlidersHorizontal}
+          onClick={() => {
+            setMobile(false);
+            show("Sound & settings");
+          }}
+        >
+          Sound & settings
+        </B>
         <B
           i={Settings2}
           onClick={() => {
@@ -991,12 +1359,19 @@ function App({ user }) {
           }}
         />
       )}
-      {creating && <NewList close={() => create(null)} save={finishList} />}
+      {creating && (
+        <NewList
+          initial={creating.rename?.name}
+          close={() => create(null)}
+          save={finishList}
+        />
+      )}
       <audio
         ref={audio}
         onPlaying={() => {
           play(true);
-          remember([track, ...without(recent, track)].slice(0, 80));
+          if (!track.local)
+            remember([track, ...without(recent, track)].slice(0, 80));
         }}
         onPause={() => play(false)}
         onTimeUpdate={(e) => tick(e.target.currentTime)}
@@ -1005,7 +1380,25 @@ function App({ user }) {
         }}
         onEnded={() => skip(1, true)}
       />
-      {panel && (
+      <section className={panel === "Friends" ? "panel" : "socialDock"}>
+        {panel === "Friends" && (
+          <header>
+            <h2>Friends</h2>
+            <B label="Close" i={X} onClick={() => show("")} />
+          </header>
+        )}
+        <Social
+          visible={panel === "Friends"}
+          user={user}
+          audio={audio}
+          start={start}
+          track={track}
+          busy={busy}
+          toast={toast}
+          open={() => show("Friends")}
+        />
+      </section>
+      {panel && panel !== "Friends" && (
         <div
           className={
             "panel " +
@@ -1019,9 +1412,28 @@ function App({ user }) {
           )}
           <header>
             <h2>{panel}</h2>
+            {window.desktop && ["Lyrics", "Now playing"].includes(panel) && (
+              <B
+                label="Mini player"
+                i={PictureInPicture2}
+                onClick={() => overlay(true)}
+              />
+            )}
             <B label="Close" i={X} onClick={() => show("")} />
           </header>
-          {panel === "Settings" ? (
+          {panel === "Sound & settings" ? (
+            <Studio
+              discord={discord}
+              connect={connect}
+              audio={audio}
+              prefs={prefs}
+              set={setPrefs}
+              track={track}
+              toast={toast}
+              sleep={sleep}
+              deadline={deadline}
+            />
+          ) : panel === "Settings" ? (
             <>
               <Account user={user} status={status} copyGuest={copyGuest} />
               <p>
@@ -1031,12 +1443,25 @@ function App({ user }) {
                 {dark ? "Light" : "Dark"} appearance
               </button>
               <p>
-                Music from YouTube Music. Lyrics by LRCLIB with local word
-                alignment.
+                Music from YouTube Music. Lyrics from AMLL and LRCLIB with local
+                word alignment.
               </p>
             </>
           ) : panel === "Queue" ? (
-            rows(queue.length ? queue : home.songs, true)
+            <>
+              {!!queue.length && (
+                <button
+                  className="outline"
+                  onClick={() => {
+                    setQueue([track]);
+                    index(0);
+                  }}
+                >
+                  Clear other tracks
+                </button>
+              )}
+              {rows(queue.length ? queue : home.songs, true)}
+            </>
           ) : (
             track && (
               <div className="stage">
@@ -1057,7 +1482,9 @@ function App({ user }) {
                     key={track.id}
                     id={track.id}
                     audio={audio}
-                    lyrics={lyrics}
+                    score={score}
+                    toast={toast}
+                    reducedMotion={prefs.still}
                     duration={duration}
                     seek={seek}
                   />
@@ -1075,6 +1502,30 @@ function App({ user }) {
               <B i={X} label="Dismiss" onClick={() => options(null)} />
             </header>
             <B
+              i={Download}
+              onClick={async () => {
+                const t = menu;
+                options(null);
+                try {
+                  if (has(offline.tracks, t)) {
+                    if (!confirm("Remove this offline copy?")) return;
+                    await offline.save(t, null);
+                    toast("Removed offline copy");
+                  } else {
+                    toast("Saving audio…");
+                    await offline.download(t);
+                    toast("Saved on this device");
+                  }
+                } catch {
+                  toast("Could not update offline library");
+                }
+              }}
+            >
+              {has(offline.tracks, menu)
+                ? "Remove offline copy"
+                : "Save offline"}
+            </B>
+            <B
               i={ListPlus}
               onClick={() => {
                 setQueue([...(queue.length ? queue : home.songs), menu]);
@@ -1084,46 +1535,98 @@ function App({ user }) {
             >
               Add to queue
             </B>
-            {menu.album?.id && (
-              <B i={Disc3} onClick={() => go("album/" + menu.album.id)}>
-                View album
-              </B>
-            )}
             <B
-              i={Heart}
+              i={PlaySquare}
               onClick={() => {
-                like(flip(likes, menu));
+                const a = [...(queue.length ? queue : home.songs)];
+                a.splice(idx + 1, 0, menu);
+                setQueue(a);
                 options(null);
+                toast("Playing next");
               }}
             >
-              {has(likes, menu) ? "Remove from liked songs" : "Like song"}
+              Play next
             </B>
-            <label>Playlists</label>
-            {lists?.map((l) => (
-              <B
-                key={l.id}
-                i={has(l.songs, menu) ? Check : Plus}
-                onClick={() => {
-                  edit(
-                    lists.map((x) =>
-                      x === l ? { ...l, songs: flip(l.songs, menu) } : x,
-                    ),
-                  );
-                  options(null);
-                  toast(
-                    has(l.songs, menu)
-                      ? "Removed from " + l.name
-                      : "Added to " + l.name,
-                  );
-                }}
-              >
-                {l.name}
-              </B>
-            ))}
-            <B i={Plus} onClick={() => addList(menu)}>
-              New playlist
-            </B>
+            {!menu.local && (
+              <>
+                <B i={Radio} onClick={() => radio(menu)}>
+                  Start radio
+                </B>
+                <B
+                  i={Link2}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(
+                        "https://music.youtube.com/watch?v=" + menu.id,
+                      );
+                      options(null);
+                      toast("Link copied");
+                    } catch {
+                      toast("Clipboard unavailable");
+                    }
+                  }}
+                >
+                  Copy song link
+                </B>
+                {menu.album?.id && (
+                  <B i={Disc3} onClick={() => go("album/" + menu.album.id)}>
+                    View album
+                  </B>
+                )}
+                <B
+                  i={Heart}
+                  onClick={() => {
+                    like(flip(likes, menu));
+                    options(null);
+                  }}
+                >
+                  {has(likes, menu) ? "Remove from liked songs" : "Like song"}
+                </B>
+                <label>Playlists</label>
+                {lists?.map((l) => (
+                  <B
+                    key={l.id}
+                    i={has(l.songs, menu) ? Check : Plus}
+                    onClick={() => {
+                      edit(
+                        lists.map((x) =>
+                          x === l ? { ...l, songs: flip(l.songs, menu) } : x,
+                        ),
+                      );
+                      options(null);
+                      toast(
+                        has(l.songs, menu)
+                          ? "Removed from " + l.name
+                          : "Added to " + l.name,
+                      );
+                    }}
+                  >
+                    {l.name}
+                  </B>
+                ))}
+                <B i={Plus} onClick={() => addList(menu)}>
+                  New playlist
+                </B>
+              </>
+            )}
           </div>
+        </div>
+      )}
+      {mini && (
+        <div className="miniBar">
+          <strong>{track?.name}</strong>
+          <B label="Previous track" i={SkipBack} onClick={() => skip(-1)} />
+          <B
+            label="Toggle playback"
+            i={playing ? Pause : Play}
+            onClick={toggle}
+          />
+          <B label="Next track" i={SkipForward} onClick={() => skip(1)} />
+          <B
+            label="Restore player"
+            i={Maximize2}
+            onClick={() => overlay(false)}
+          />
         </div>
       )}
       {notice && <div className="toast">{notice}</div>}

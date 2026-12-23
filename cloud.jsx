@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
-const cloud = createClient(
+export const cloud = createClient(
   "https://zsflblkuqbcwhglrdnlu.supabase.co",
   "sb_publishable_8J09lBfFrzDoVnPAz0Sjeg_d9RuyDN6",
   { auth: { detectSessionInUrl: false } },
@@ -232,6 +232,46 @@ export function Account({ user, status, copyGuest }) {
       {user ? (
         <>
           <h2>{user.email?.split("@")[0]}</h2>
+          <details>
+            <summary>Password & sessions</summary>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (busy) return;
+                wait(true);
+                try {
+                  const r = await cloud.auth.updateUser({ password });
+                  fail(r.error?.message || "Password changed");
+                  pass("");
+                } finally {
+                  wait(false);
+                }
+              }}
+            >
+              <input
+                required
+                type="password"
+                aria-label="New password"
+                placeholder="New password"
+                autoComplete="new-password"
+                minLength={8}
+                value={password}
+                onChange={(e) => pass(e.target.value)}
+              />
+              <button disabled={busy} className="outline">
+                Change password
+              </button>
+            </form>
+            <button
+              className="link"
+              onClick={async () => {
+                const { error } = await cloud.auth.signOut({ scope: "others" });
+                fail(error?.message || "Other sessions signed out");
+              }}
+            >
+              Sign out other devices
+            </button>
+          </details>
           <p>
             {status} · Likes, playlists, albums, artists and listening history
             sync across devices.

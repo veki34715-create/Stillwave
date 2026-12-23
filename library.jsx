@@ -30,7 +30,7 @@ async function post(name, data, signal) {
   });
   if (!res.ok)
     throw Error(
-      "Use a full public Spotify, Apple Music or SoundCloud playlist URL. Private or unavailable playlists can’t be read.",
+      "Use a full public Spotify, YouTube, Apple Music or SoundCloud playlist URL. Private or unavailable playlists can’t be read.",
     );
   return res.json();
 }
@@ -72,7 +72,15 @@ export function ImportList({ close, save }) {
       async function worker() {
         while (pos < d.tracks.length && !ctrl.current.signal.aborted) {
           let i = pos++;
-          await match(d.tracks[i], i);
+          const direct = d.tracks[i].direct;
+          if (direct)
+            update(i, {
+              pick: direct,
+              options: [direct],
+              exact: true,
+              searching: false,
+            });
+          else await match(d.tracks[i], i);
         }
       }
       await Promise.all([worker(), worker(), worker()]);
@@ -96,9 +104,56 @@ export function ImportList({ close, save }) {
         {!items.length ? (
           <>
             <p>
-              Paste a public playlist link from Spotify, Apple Music or
+              Paste a public playlist link from Spotify, YouTube, Apple Music or
               SoundCloud.
             </p>
+            <label className="outline">
+              Open a Stillwave playlist file
+              <input
+                hidden
+                type="file"
+                accept=".stillwave,.json"
+                onChange={async (e) => {
+                  try {
+                    const file = e.target.files[0];
+                    if (!file || file.size > 2e6) throw Error();
+                    const data = JSON.parse(await file.text());
+                    if (
+                      data.format !== "stillwave1" ||
+                      !Array.isArray(data.songs) ||
+                      !data.songs.length ||
+                      data.songs.length > 3000
+                    )
+                      throw Error();
+                    const rows = data.songs.map(({ id, name, artist }) => {
+                      if (
+                        typeof id !== "string" ||
+                        !/^[a-zA-Z0-9_-]{11}$/.test(id) ||
+                        typeof name !== "string" ||
+                        typeof artist !== "string"
+                      )
+                        throw Error();
+                      const pick = {
+                        id,
+                        name: name.slice(0, 250),
+                        artists: [{ name: artist.slice(0, 150) }],
+                      };
+                      return {
+                        t: { title: pick.name, artist: pick.artists[0].name },
+                        pick,
+                        options: [pick],
+                        exact: true,
+                        searching: false,
+                      };
+                    });
+                    title(String(data.name || "Shared playlist").slice(0, 100));
+                    set(rows);
+                  } catch {
+                    message("Invalid playlist file");
+                  }
+                }}
+              />
+            </label>
             <form onSubmit={load}>
               <input
                 aria-label="Playlist link"
@@ -219,13 +274,13 @@ export function ImportList({ close, save }) {
     </div>
   );
 }
-export function NewList({ close, save }) {
-  const [name, set] = useState("");
+export function NewList({ close, save, initial }) {
+  const [name, set] = useState(initial || "");
   return (
     <div className="veil">
       <div className="importer">
         <header>
-          <h2>New playlist</h2>
+          <h2>{initial ? "Rename playlist" : "New playlist"}</h2>
           <button onClick={close} aria-label="Close">
             <X />
           </button>
@@ -244,7 +299,7 @@ export function NewList({ close, save }) {
             maxLength={100}
           />
           <button className="primary" disabled={!name.trim()}>
-            Create
+            {initial ? "Save" : "Create"}
           </button>
         </form>
       </div>

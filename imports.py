@@ -1,7 +1,7 @@
 """Read public playlist metadata only. Never fetch an arbitrary user-supplied host."""
 
 import re, json, unicodedata
-from urllib.parse import urlsplit, urljoin
+from urllib.parse import urlsplit, urljoin, parse_qs
 from difflib import SequenceMatcher
 import requests
 from fastapi import APIRouter, HTTPException
@@ -135,6 +135,32 @@ def parse(url, depth=0):
     ) and re.fullmatch(r"/[\w-]+/?", p.path):
         r = requests.get("https://" + host + p.path, allow_redirects=False, timeout=10)
         return parse(urljoin(url, r.headers["Location"]), depth + 1)
+    if (
+        host in ("youtube.com", "www.youtube.com", "music.youtube.com")
+        and p.path == "/playlist"
+    ):
+        from ytmusicapi import YTMusic
+
+        playlist = parse_qs(p.query).get("list", [""])[0]
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{10,100}", playlist):
+            raise ValueError()
+        data = YTMusic().get_playlist(playlist, limit=None)
+        return data["title"], [
+            dict(
+                **source(t["title"], (t.get("artists") or [{}])[0].get("name") or ""),
+                direct=dict(
+                    id=t["videoId"],
+                    name=t["title"],
+                    artists=t.get("artists") or [],
+                    duration=t.get("duration"),
+                    album=t.get("album"),
+                    img=(t.get("thumbnails") or [{}])[-1].get("url"),
+                ),
+            )
+            for t in data["tracks"]
+            if re.fullmatch(r"[a-zA-Z0-9_-]{11}", t.get("videoId") or "")
+            and t.get("isAvailable", True)
+        ]
     if host == "open.spotify.com":
         m = re.fullmatch(
             r"/(?:intl-[\w-]+/)?(?:embed/)?playlist/([a-zA-Z0-9]{22})/?", p.path
@@ -166,7 +192,7 @@ def fetch_playlist(link: Link):
     except Exception as e:
         raise HTTPException(
             422,
-            "Couldn’t read this playlist. Use the full HTTPS link to a public Spotify, Apple Music or SoundCloud playlist.",
+            "Couldn’t read this playlist. Use the full HTTPS link to a public Spotify, YouTube, Apple Music or SoundCloud playlist.",
         ) from e
 
 

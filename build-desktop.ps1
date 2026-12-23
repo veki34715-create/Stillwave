@@ -29,4 +29,8 @@ Get-ChildItem node_modules/@supabase -Directory | ForEach-Object {
     $libName = $_.Name
     Copy-Item "$($_.FullName)/LICENSE*" "runtime/$libName-LICENSE.txt" -Force
 }
+foreach ($lib in '@braccato/parsers','@braccato/types','@nodable/entities','anynum','fast-xml-builder','fast-xml-parser','is-unsafe','path-expression-matcher','strnum','xml-naming') {
+    $label = $lib.Replace('/', '-')
+    Copy-Item "node_modules/$lib/LICENSE*" "runtime/$label-LICENSE.txt" -Force -ErrorAction Stop
+}
 Invoke-Checked npm.cmd @('run','package')

@@ -57,6 +57,12 @@ with sync_playwright() as pw:
             p.locator('[aria-label="Lyrics"]').click()
             p.wait_for_selector(".lines button", timeout=30000)
             p.wait_for_selector(".sung", timeout=160000)
+            p.get_by_label("Mini player", exact=True).click()
+            p.get_by_label("Restore player", exact=True).wait_for(timeout=5000)
+            assert p.evaluate("innerWidth") <= 500
+            p.screenshot(path="overlay.png")
+            p.get_by_label("Restore player", exact=True).click()
+            p.locator('[aria-label="Lyrics"]').click()
             p.get_by_text("Times", exact=True).click()
             p.wait_for_selector(".stamped small")
             p.locator(".lyricRow").nth(4).locator("button").nth(2).click()

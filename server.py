@@ -41,7 +41,7 @@ async def local(request: Request, call_next):
     if desktop_key and request.url.path == "/":
         response.headers["X-Stillwave-Ready"] = desktop_key
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; connect-src 'self' https://zsflblkuqbcwhglrdnlu.supabase.co; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'"
+            "default-src 'self'; media-src 'self' blob:; connect-src 'self' https://zsflblkuqbcwhglrdnlu.supabase.co; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'"
         )
     return response
 
@@ -263,6 +263,145 @@ def lyrics(title, name, duration):
         dict(at=round(int(m) * 60 + float(s), 3), text=t.strip())
         for m, s, t in re.findall(r"\[(\d+):([\d.]+)\](.*)", raw)
     ]
+
+
+AMLL = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/"
+
+
+def canonical(value):
+    return "".join(c for c in value.casefold() if c.isalnum())
+
+
+@memo
+def songbook():
+    r = requests.get(AMLL + "metadata/raw-lyrics-index.jsonl", timeout=10)
+    r.raise_for_status()
+    index = {}
+    for row in r.content.splitlines():
+        if not row.strip():
+            continue
+        item = json.loads(row)
+        meta = dict(item["metadata"])
+        filename = item["rawLyricFile"]
+        if not re.fullmatch(r"[\w-]+\.ttml", filename):
+            continue
+        for title in meta.get("musicName", []):
+            for singer in meta.get("artists", []):
+                index[canonical(title) + ":" + canonical(singer)] = filename
+    return index
+
+
+@memo
+def score(title, artist):
+    filename = songbook().get(canonical(title) + ":" + canonical(artist))
+    if not filename:
+        return None
+    r = requests.get(AMLL + "raw-lyrics/" + filename, timeout=8)
+    r.raise_for_status()
+    if len(r.content) <= 512000:
+        return r.content.decode("utf8")
+
+
+@app.get("/api/score")
+def community(title: str = Query(max_length=250), name: str = Query(max_length=150)):
+    return {"text": score(title, name)}
+
+
+@app.get("/api/version")
+@memo
+def latest_release():
+    r = requests.get(
+        "https://api.github.com/repos/veki34715-create/Stillwave/releases/latest",
+        timeout=8,
+    )
+    r.raise_for_status()
+    return {"version": r.json()["tag_name"].lstrip("v")}
+
+
+@app.get("/api/storage")
+def storage():
+    files = [p for p in cache.iterdir() if p.suffix in (".webm", ".m4a")]
+    return {
+        "bytes": sum(p.stat().st_size for p in files if p.exists()),
+        "songs": len(files),
+    }
+
+
+@app.post("/api/storage/clear")
+def clear_audio(keep: str = ""):
+    for p in cache.iterdir():
+        if p.suffix in (".webm", ".m4a") and p.stem != keep and p.stem not in active:
+            try:
+                p.unlink()
+            except OSError:
+                continue
+    return storage()
+
+
+@app.get("/api/radio/{id}")
+def radio(id: str):
+    media(id)
+    return songs(
+        YTMusic().get_watch_playlist(videoId=id, radio=True, limit=30)["tracks"]
+    )
+
+
+presence_worker = ThreadPoolExecutor(1)
+presence = None
+
+
+def activity(client, title, artist):
+    import asyncio
+    from pypresence import Presence, ActivityType
+
+    global presence
+    if presence and (not title or client != presence.client_id):
+        old, presence = presence, None
+        try:
+            old.clear()
+        finally:
+            old.close()
+    if not title:
+        return
+    if not presence:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        rpc = Presence(client, loop=loop, connection_timeout=4, response_timeout=4)
+        try:
+            rpc.connect()
+        except Exception:
+            loop.close()
+            raise
+        presence = rpc
+    try:
+        presence.update(
+            activity_type=ActivityType.LISTENING,
+            details=title[:100],
+            state=artist[:100] or None,
+        )
+    except Exception:
+        old, presence = presence, None
+        old.close()
+        raise
+
+
+@app.post("/api/presence")
+def discord(data: dict[str, str]):
+    if not desktop_key:
+        raise HTTPException(404)
+    client = data.get("client", "")
+    if client and not re.fullmatch(r"[0-9]{16,22}", client):
+        raise HTTPException(400)
+    try:
+        presence_worker.submit(
+            activity,
+            client,
+            data.get("title", "") if client else "",
+            data.get("artist", ""),
+        ).result(timeout=12)
+    except Exception:
+        raise HTTPException(503, "Discord unavailable")
+    return {"ok": True}
 
 
 partial = {}

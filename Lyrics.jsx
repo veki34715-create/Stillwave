@@ -1,3 +1,4 @@
+import { progress } from "./score.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Timer, LocateFixed, Minus, Plus } from "lucide-react";
 
@@ -14,7 +15,7 @@ function stamp(at) {
 
 function prepare(lines, duration) {
   return lines.map((l, i) => {
-    const end = lines[i + 1]?.at ?? duration;
+    const end = l.end || lines[i + 1]?.at || duration;
     let words = l.words;
     if (!words?.length) {
       let parts = l.text.trim().split(/\s+/).filter(Boolean);
@@ -47,14 +48,25 @@ function prepare(lines, duration) {
         ...w,
         end: Math.min(
           words[k + 1]?.at ?? end,
-          Math.max(w.end ?? 0, w.at + (words[k + 1]?.at ? 0.65 : 0.36)),
+          w.end > w.at ? w.end : w.at + (words[k + 1]?.at ? 0.65 : 0.36),
         ),
       })),
     };
   });
 }
 
-export default function Lyrics({ audio, lyrics, duration, seek, id }) {
+export default function Lyrics({
+  audio,
+  score,
+  duration,
+  seek,
+  id,
+  toast,
+  reducedMotion,
+}) {
+  const { lyrics, active, choice, sources, select, upload, forget } = score;
+  const input = useRef();
+  const [sub, setSub] = useState("Original");
   const lines = useMemo(
     () => prepare(lyrics?.lines || [], duration),
     [lyrics, duration],
@@ -68,16 +80,18 @@ export default function Lyrics({ audio, lyrics, duration, seek, id }) {
   useEffect(() => {
     const box = viewport.current,
       player = audio.current;
-    if (!player || !box || !lines.length) return;
+    if (lyrics?.plain || !player || !box || !lines.length) return;
     const rows = Array.from(box.children);
     let frame,
       last = -2,
       previous,
       painted = -2;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced =
+      reducedMotion || matchMedia("(prefers-reduced-motion: reduce)").matches;
     function draw() {
       const now = player.currentTime + offset;
       const index = lines.findLastIndex((l) => l.at <= now);
+      if (index < 0 && last >= 0 && !manual) box.scrollTop = 0;
       if (index !== last) {
         if (last >= 0) rows[last].classList.remove("current");
         const row = rows[index];
@@ -86,7 +100,10 @@ export default function Lyrics({ audio, lyrics, duration, seek, id }) {
           if (!manual)
             box.scrollTo({
               top: row.offsetTop - (box.clientHeight - row.offsetHeight) / 2,
-              behavior: reduced || last === -2 ? "instant" : "smooth",
+              behavior:
+                reduced || last === -2 || Math.abs(index - last) > 2
+                  ? "instant"
+                  : "smooth",
             });
         }
         previous?.classList.remove("live");
@@ -100,19 +117,20 @@ export default function Lyrics({ audio, lyrics, duration, seek, id }) {
         const buttons = rows[index].children;
         if (k !== painted) {
           previous?.classList.remove("live");
-          for (let j = 0; j < buttons.length; j++)
+          for (let j = 0; j < line.words.length; j++)
             buttons[j].classList.toggle("sung", j <= k);
           previous = buttons[k];
           painted = k;
         }
         if (previous) {
           const word = line.words[k];
-          const fraction = Math.min(
-            1,
-            Math.max(0, (now - word.at) / Math.max(0.04, word.end - word.at)),
-          );
+          const fraction = progress(word, now);
           previous.style.setProperty("--fill", fraction * 100 + "%");
           previous.classList.toggle("live", fraction < 1);
+          previous.style.setProperty(
+            "--lift",
+            reduced ? "0em" : -0.085 * Math.sin(Math.PI * fraction) + "em",
+          );
         }
       }
       if (!player.paused) frame = requestAnimationFrame(draw);
@@ -138,7 +156,7 @@ export default function Lyrics({ audio, lyrics, duration, seek, id }) {
       previous?.classList.remove("live");
       rows[last]?.classList.remove("current");
     };
-  }, [lines, manual, times, offset, audio]);
+  }, [lines, manual, times, offset, audio, sub, reducedMotion]);
   function shift(n) {
     const value = Math.round(Math.max(-5, Math.min(5, n)) * 10) / 10;
     localStorage.setItem("offset:" + id, value);
@@ -147,19 +165,54 @@ export default function Lyrics({ audio, lyrics, duration, seek, id }) {
   return (
     <div className="verse">
       <div className="lyricbar">
-        <label>
-          {lyrics?.pending
-            ? "Aligning vocals…"
-            : lines.some((l) => !l.estimated)
-              ? "Audio aligned"
-              : "Estimated timing"}
-        </label>
+        <select
+          aria-label="Lyrics source"
+          value={sources[choice] ? choice : "Auto"}
+          onChange={(e) => select(e.target.value)}
+        >
+          <option value="Auto">Auto · {active}</option>
+          {Object.keys(sources).map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+        <input
+          type="file"
+          hidden
+          ref={input}
+          accept=".ttml,.xml,.lrc,.srt,.qrc,.txt,.json"
+          onChange={(e) => {
+            upload(e.target.files[0]).catch(() =>
+              toast("Could not read lyrics. Choose a valid file under 500 KB."),
+            );
+            e.target.value = "";
+          }}
+        />
+        <button
+          title="Import lyrics from this device"
+          disabled={!duration}
+          onClick={() => input.current.click()}
+        >
+          Import
+        </button>
+        {sources.File && <button onClick={forget}>Forget file</button>}
+        {lines.some((l) => l.translation || l.roman) && (
+          <select
+            aria-label="Secondary lyrics"
+            value={sub}
+            onChange={(e) => setSub(e.target.value)}
+          >
+            <option>Original</option>
+            {lines.some((l) => l.translation) && <option>Translation</option>}
+            {lines.some((l) => l.roman) && <option>Romanization</option>}
+          </select>
+        )}
         {manual && (
           <button onClick={() => hold(false)} title="Follow lyrics">
             <LocateFixed /> Live
           </button>
         )}
         <button
+          disabled={lyrics?.plain}
           aria-pressed={times}
           title="Show word timestamps"
           onClick={() => showTimes(!times)}
@@ -180,12 +233,25 @@ export default function Lyrics({ audio, lyrics, duration, seek, id }) {
             ? "Finding lyrics…"
             : !lines.length
               ? "Synced lyrics unavailable for this recording."
-              : lines.map((l, i) => (
-                  <div className="lyricRow" key={i}>
-                    {l.words.length
-                      ? l.words.map((word, j) => (
+              : lyrics.plain
+                ? lines.map((l, i) => <p key={i}>{l.text}</p>)
+                : lines.map((l, i) => (
+                    <div
+                      dir="auto"
+                      className={
+                        "lyricRow" +
+                        (l.agent &&
+                        l.agent !== lines.find((x) => x.agent)?.agent
+                          ? " duet"
+                          : "")
+                      }
+                      key={i}
+                    >
+                      {l.words.length ? (
+                        l.words.map((word, j) => (
                           <button
                             key={j}
+                            className={word.bg ? "backing" : ""}
                             title={
                               (l.estimated ? "Estimated " : "") + stamp(word.at)
                             }
@@ -198,12 +264,30 @@ export default function Lyrics({ audio, lyrics, duration, seek, id }) {
                             {times && <small>{stamp(word.at)}</small>}
                           </button>
                         ))
-                      : "♪"}
-                  </div>
-                ))}
+                      ) : (
+                        <span className="breakNotes">● ● ●</span>
+                      )}
+                      <span className="subtitle">
+                        {sub === "Translation"
+                          ? l.translation
+                          : sub === "Romanization"
+                            ? l.roman
+                            : null}
+                      </span>
+                    </div>
+                  ))}
       </div>
-      {!!lines.length && (
+      {!!lines.length && !lyrics?.plain && (
         <div className="offset">
+          <small>
+            {lyrics.pending
+              ? "Aligning…"
+              : lines.some((l) => !l.estimated)
+                ? active === "LRCLIB"
+                  ? "Audio aligned"
+                  : "Timed words"
+                : "Estimated timing"}
+          </small>
           <button
             title="Delay lyrics by 0.1 seconds"
             onClick={() => shift(offset - 0.1)}

@@ -6,6 +6,17 @@ Stillwave is a desktop music player with no ads or subscription and optional clo
 
 ![Stillwave home screen](docs/home.png)
 
+## New in 1.3
+
+- **Lyrics** automatically checks the [AMLL community collection](https://github.com/amll-dev/amll-ttml-db) for a title and artist match with plausible timing. The metadata index and matching TTML files are retrieved from GitHub and cached locally. Select LRCLIB or import your own TTML, enhanced LRC, QRC, SRT, RichSync JSON or plain text. The [Braccato parsers](https://github.com/better-lyrics/braccato) handle structured formats. Timed syllables drive the word highlight. Translations and romanization depend on the source. Local files, source preferences and timing adjustments stay on this device. Use Forget file to remove an imported lyric.
+- **Mini player** opens an always-on-top lyrics window from Lyrics or Now playing. Escape restores the main window.
+- **Sound & settings** includes a five-band equalizer, speed with optional pitch following, sleep timer, output selection when exposed by the system, appearance options, keyboard bindings, autoplay, optional queue restoration, cache controls and a manual GitHub release check. Discord sharing is off by default. It requires a Discord application ID and the desktop client and sends the song title and artist to Discord.
+- **Library** supports public YouTube playlists, search and sorting inside lists, renaming and sharing playlists as .stillwave files, queue editing, song links, history in Discover and track radio. Daily mixes rotate seeds from your library and home picks, then request recommendations from YouTube Music.
+- **On this device** stores local music and intentional offline copies in IndexedDB under the current account or guest profile. Only save music you have permission to keep. These copies persist separately from the temporary streaming cache. Remove copies individually from the song menu. Local file names are excluded from cloud library history and social sharing.
+- **Friends** requires a signed-in account. Publishing a separate handle and bio makes them searchable by signed-in users. The profile is optional. Only mutual friends can read a live room. Starting a room shares the song ID, title, artist, position and play state with them. A guest streams their own audio and periodically corrects the position. Playback can drift with network latency and device clocks. When an app exits unexpectedly the last snapshot can remain stored, but friends lose read access after 16 seconds with synchronized clocks. Removing the profile removes its connections and room.
+
+Stillwave uses independent player code and services. It does not use Liner servers, accounts or assets. The Windows build does not provide Google/YouTube account sign-in, a shared editable room queue, a macOS Touch Bar integration, or automatic binary updates.
+
 ## Word timing and playback
 
 Open the microphone icon during playback. The lyrics view follows the playhead with a gradual word highlight. Click a word to seek to it, or turn on **Times** to see start times to hundredths of a second. Display precision does not guarantee timing accuracy. Scroll to browse and choose **Live** to resume following the song. Use **−** and **+** to adjust the lyrics by 0.1 seconds and click **Sync** to reset. Offsets stay on this device for each track.
@@ -17,11 +28,11 @@ For faster starts, Stillwave may fetch up to 256 KiB from the opening of a likel
 Choose a dedicated installation directory separate from source code and personal files. To run without installing, extract the portable ZIP to a new folder and launch Stillwave.exe. It stores data in your Windows profile.
 
 1. Download the x64 setup executable from [Releases](https://github.com/veki34715-create/Stillwave/releases).
-2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.2.2.txt file.
+2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.3.0.txt file.
 
-       Get-FileHash .\Stillwave-Setup-1.2.2-x64.exe -Algorithm SHA256
+       Get-FileHash .\Stillwave-Setup-1.3.0-x64.exe -Algorithm SHA256
 
-3. Open Stillwave from the Start menu. An internet connection is required. The installer bundles Electron, Python, Node.js, yt-dlp and audio decoding libraries. No separate development tools are needed.
+3. Open Stillwave from the Start menu. An internet connection is required for streaming and cloud features. The installer bundles Electron, Python, Node.js, yt-dlp and audio decoding libraries. No separate development tools are needed.
 
 ## Accounts and playlist imports
 
@@ -45,7 +56,7 @@ The script installs locked JavaScript dependencies, builds the React client, ver
 
 ## Hosting your own account service
 
-For an independent deployment use a dedicated Supabase project, run [schema.sql](schema.sql) once and configure username-based signup with email confirmation disabled. The client maps usernames to synthetic addresses under accounts.stillwave.invalid. No mailbox is involved. Replace the project URL and publishable key in cloud.jsx and the matching connect-src origin in server.py. Never bundle a service-role key. The database enforces ownership through row-level security and limits each library section to 4 MiB.
+For an independent deployment use a dedicated Supabase project, run [schema.sql](schema.sql) then [social.sql](social.sql) once each and configure username-based signup with email confirmation disabled. The client maps usernames to synthetic addresses under accounts.stillwave.invalid. No mailbox is involved. Replace the project URL and publishable key in cloud.jsx and the matching connect-src origin in server.py. Never bundle a service-role key. The database enforces ownership through row-level security and limits each library section to 4 MiB.
 
 ## Run the browser edition from source
 
@@ -77,7 +88,7 @@ The home selection and three editable starter playlists are curated. Likes, foll
 
 ## Checks
 
-Run python -m unittest test_imports test_timing with the virtual environment active. For the live smoke test, install playwright in the same environment, have Edge installed and start the server, then run python test_ui.py. It uses a fresh browser context, plays a real track, and writes desktop, mobile and artist screenshots. Provider changes can affect this test.
+Run `node --test test_score.js` and `python -m unittest test_imports test_timing test_playback` with the virtual environment active. For the live smoke test, install playwright in the same environment, have Edge installed and start the server, then run `python test_ui.py` and `python test_studio.py`. It uses a fresh browser context, plays a real track, and writes desktop, mobile and artist screenshots. Provider changes can affect this test.
 
 ## Contributing
 
@@ -86,3 +97,5 @@ Issues and pull requests are welcome. Include the app version and steps to repro
 ## License
 
 Stillwave code is released under the [MIT license](LICENSE). Third-party software retains its own licenses. The distribution includes license notices for the bundled runtimes, React, Lucide, Manrope and Python packages. YouTube Music is an external proprietary catalog. The code license does not grant rights to recordings, images, lyrics or model weights. Use content you have permission to access and follow the relevant provider terms.
+
+Run `node test_social.mjs` to check room access and friend policies against a temporary PGlite database.

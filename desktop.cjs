@@ -110,6 +110,7 @@ if (!app.requestSingleInstanceLock()) {
         title: "Stillwave",
         backgroundColor: "#fafafa",
         webPreferences: {
+          preload: path.join(__dirname, "preload.cjs"),
           sandbox: true,
           contextIsolation: true,
           nodeIntegration: false,
@@ -120,6 +121,31 @@ if (!app.requestSingleInstanceLock()) {
       win.webContents.on("will-navigate", (e, url) => {
         if (new URL(url).origin !== origin) e.preventDefault();
       });
+      const { ipcMain, shell } = require("electron");
+      let bounds, maximized;
+      ipcMain.handle("mini", (event, on) => {
+        if (event.sender !== win.webContents) return;
+        if (on && !bounds) {
+          maximized = win.isMaximized();
+          if (maximized) win.unmaximize();
+          bounds = win.getBounds();
+          win.setMinimumSize(360, 200);
+          win.setSize(480, 260);
+          win.setAlwaysOnTop(true);
+        } else if (!on && bounds) {
+          win.setAlwaysOnTop(false);
+          win.setMinimumSize(780, 580);
+          win.setBounds(bounds);
+          bounds = null;
+          if (maximized) win.maximize();
+        }
+      });
+      ipcMain.handle("version", () => app.getVersion());
+      ipcMain.handle("release", () =>
+        shell.openExternal(
+          "https://github.com/veki34715-create/Stillwave/releases/latest",
+        ),
+      );
       await win.loadURL(origin);
     })
     .catch((err) => {
