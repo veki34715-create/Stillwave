@@ -50,18 +50,27 @@ jobs:
             if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
             sleep 2
           done
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
           adb shell input keyevent 82
+          sleep 12
           adb install *.apk
           python3 android/smoke.py
       - if: always()
         run: |
-          timeout 12 adb logcat -d -t 1500 | grep -E 'AndroidRuntime|chromium|stillwave|MediaPlayer' | tail -100 || true
+          timeout 12 "$ANDROID_HOME/platform-tools/adb" logcat -d -t 1500 | grep -E 'AndroidRuntime|chromium|stillwave|MediaPlayer' | tail -100 || true
           tail -40 /tmp/emulator.log || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: android-test
           path: |
-            *.png
+            home.png
+            dismissed.png
+            picker.png
+            library.png
+            restored.png
+            final.png
             screen.xml
           retention-days: 3

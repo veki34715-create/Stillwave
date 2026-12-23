@@ -32,6 +32,14 @@ def tree():
 def find(label, tap=True, tries=5):
     for _ in range(tries):
         items = tree()
+        if any("Pixel Launcher isn't responding" in x.get("text", "") for x in items):
+            for x in items:
+                if x.get("text") == "Close app":
+                    l, t, r, b = map(int, re.findall(r"\d+", x.get("bounds")))
+                    shell("input", "tap", (l + r) // 2, (t + b) // 2)
+                    time.sleep(2)
+                    break
+            continue
         for item in items:
             if (
                 label.casefold()
@@ -77,10 +85,11 @@ try:
     )
     launch()
     snap("home")
-    assert find("Dismiss GitHub prompt")
+    assert find("Dismiss GitHub prompt", tries=9)
     shell("am", "force-stop", APP)
     launch()
     assert find("Add music", False)
+    snap("dismissed")
     assert not find("Star on GitHub", False, 1)
     assert find("Add music")
     snap("picker")
