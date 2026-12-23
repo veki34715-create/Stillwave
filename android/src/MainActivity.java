@@ -204,4 +204,3 @@ public final class MainActivity extends Activity {
         web.removeJavascriptInterface("Stillwave");web.destroy();web=null;super.onDestroy();
     }
 }
-

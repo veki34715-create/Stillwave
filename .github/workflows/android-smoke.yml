@@ -31,7 +31,13 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sudo chown "$USER" /dev/kvm
           sdkmanager 'system-images;android-35;google_apis;x86_64' > /tmp/sdk.log
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name test --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          avdfile=$(find "$HOME" -name test.ini -path '*avd*' -print -quit)
+          if [ -n "$avdfile" ]; then export ANDROID_AVD_HOME="$(dirname "$avdfile")"; fi
+          emulator -list-avds
           emulator -avd test -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics -gpu swiftshader -camera-back none > /tmp/emulator.log 2>&1 &
           pid=$!
           adb start-server
@@ -59,4 +65,3 @@ jobs:
             *.png
             screen.xml
           retention-days: 3
-
