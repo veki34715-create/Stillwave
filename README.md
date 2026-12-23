@@ -6,7 +6,7 @@ Stillwave is a music player for Android and Windows with no ads or subscriptions
 
 ## Android 1.5.1
 
-[Install on Android](android/README.md) to play your own files with lock-screen controls, timed lyrics, playlists, a sleep timer and bookmarks. Android opens online tracks in YouTube Music. See the [Android guide](android/README.md) for permissions, feature differences and signing instructions.
+[Install on Android](android/README.md) to play your own files with lock-screen controls, timed lyrics, playlists, a sleep timer and bookmarks. Android opens online tracks in YouTube Music. Use **Follow YouTube** in Stillwave to display lyrics synced to the Android media session. See the [Android guide](android/README.md) for permissions, feature differences and signing instructions.
 
 ## Windows
 
