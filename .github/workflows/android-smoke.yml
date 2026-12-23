@@ -9,13 +9,15 @@ on:
   push:
     branches: [android-check]
 permissions:
-  contents: read
+  contents: write
 jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Fetch signed package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,3 +53,4 @@ jobs:
             *.png
             screen.xml
           retention-days: 3
+
