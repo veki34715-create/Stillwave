@@ -228,6 +228,7 @@ function App({ user }) {
       color: "",
       size: 100,
     }),
+    [island, setIsland] = saved("island-on-minimize", true),
     [mini, compact] = state(false),
     [deadline, sleep] = state(0),
     [filter, filterBy] = state(""),
@@ -299,6 +300,24 @@ function App({ user }) {
   }, [discord, playing, track?.id]);
   const score = useScore(track, duration, panel === "Lyrics");
   useSound(audio, prefs);
+  effect(() => {
+    window.desktop?.updateIsland?.({
+      enabled: island,
+      title: track?.name,
+      artist: track?.artists?.map((a) => a.name).join(", "),
+      img: track?.img,
+      playing,
+      busy,
+    });
+  }, [island, track, playing, busy]);
+  effect(
+    () =>
+      window.desktop?.onIsland?.((action) => {
+        if (action === "toggle") toggle();
+        else skip(action === "next" ? 1 : -1);
+      }),
+    [track, queue, idx, playing, busy, shuffle, home.songs, offline.tracks],
+  );
   effect(() => {
     if (!deadline) return;
     const id = setTimeout(() => {
@@ -1647,6 +1666,21 @@ function App({ user }) {
             />
           ) : panel === "Settings" ? (
             <>
+              {window.desktop?.updateIsland && (
+                <button
+                  type="button"
+                  className="islandPref"
+                  role="switch"
+                  aria-checked={island}
+                  onClick={() => setIsland(!island)}
+                >
+                  <span>
+                    <strong>Floating player on minimize</strong>
+                    <small>Drag the song title to move the widget.</small>
+                  </span>
+                  <i />
+                </button>
+              )}
               <Account user={user} status={status} copyGuest={copyGuest} />
               <p>
                 {likes.length} liked songs · {following.length} followed artists

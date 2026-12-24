@@ -146,6 +146,7 @@ if (!app.requestSingleInstanceLock()) {
           "https://github.com/veki34715-create/Stillwave/releases/latest",
         ),
       );
+      require("./island.cjs")(win, data);
       await win.loadURL(origin);
     })
     .catch((err) => {

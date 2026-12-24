@@ -1996,3 +1996,9 @@ footer .toggle {
     gap: 5px;
   }
 }
+button.islandPref {display:flex;align-items:center;justify-content:space-between;width:100%;gap:16px;text-align:left;background:transparent;color:inherit;padding:12px 0 18px}
+.islandPref small {display:block;opacity:.72;margin-top:4px}
+.islandPref i {flex:none;width:42px;height:24px;border-radius:18px;background:#8888;padding:3px}
+.islandPref i:before {display:block;content:"";background:white;border-radius:50%;width:18px;height:18px;transition:transform .16s}
+.islandPref[aria-checked=true] i {background:var(--accent,#fa415e)}
+.islandPref[aria-checked=true] i:before {transform:translateX(18px)}

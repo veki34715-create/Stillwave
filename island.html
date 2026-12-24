@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; img-src https:"
+    />
+    <title>Stillwave mini controls</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        user-select: none;
+      }
+      body {
+        margin: 3px;
+        padding: 0 12px 0 10px;
+        height: 62px;
+        border: 1px solid #ffffff29;
+        background: linear-gradient(115deg, #171417, #060607 45%, #101013);
+        border-radius: 40px;
+        color: white;
+        display: flex;
+        align-items: center;
+        font:
+          14px "Segoe UI",
+          sans-serif;
+        app-region: drag;
+        overflow: hidden;
+      }
+      aside {
+        background: linear-gradient(140deg, #781434, #26091a);
+        border-radius: 50%;
+        width: 42px;
+        height: 42px;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        overflow: hidden;
+      }
+      img {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      i {
+        background: #ff607b;
+        width: 3px;
+        height: 10px;
+        border-radius: 4px;
+      }
+      i:nth-child(2) {
+        height: 18px;
+        animation-delay: -0.22s;
+      }
+      i:nth-child(3) {
+        height: 24px;
+        animation-delay: -0.53s;
+      }
+      i:nth-child(4) {
+        height: 15px;
+        animation-delay: -0.32s;
+      }
+      .playing i {
+        animation-name: pulse;
+        animation-duration: 0.55s;
+        animation-iteration-count: infinite;
+        animation-direction: alternate;
+      }
+      @keyframes pulse {
+        to {
+          transform: scaleY(0.38);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .playing i {
+          animation: none;
+        }
+      }
+      section {
+        flex: 1;
+        min-width: 0;
+        margin: 0 12px;
+      }
+      strong,
+      small {
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      strong {
+        font-weight: 600;
+        letter-spacing: -0.2px;
+      }
+      small {
+        font-size: 12px;
+        color: #bab7c0;
+        margin-top: 1px;
+      }
+      button {
+        app-region: no-drag;
+        cursor: pointer;
+        background: none;
+        color: white;
+        border: 0;
+        border-radius: 50%;
+        width: 36px;
+        height: 36px;
+        display: grid;
+        place-items: center;
+        transition:
+          background 0.15s,
+          transform 0.15s;
+      }
+      button:hover {
+        background: #ffffff21;
+      }
+      button:active {
+        transform: scale(0.88);
+      }
+      button:disabled {
+        opacity: 0.45;
+      }
+      #toggle {
+        color: black;
+        background: white;
+        margin: 0 3px;
+      }
+      #toggle:hover {
+        background: #ff6780;
+      }
+      svg {
+        width: 19px;
+        height: 19px;
+        fill: currentColor;
+      }
+      #next svg {
+        transform: rotate(180deg);
+      }
+    </style>
+  </head>
+  <body>
+    <aside><i></i><i></i><i></i><i></i><i></i><img alt="" hidden /></aside>
+    <section><strong>Stillwave</strong><small>Music player</small></section>
+    <button id="previous" aria-label="Previous track">
+      <svg viewBox="0 0 24 24">
+        <path
+          id="back"
+          d="M3 4h3v16H3zM20 4Q20 3 19 4L7 11Q5 12 7 13L19 20Q20 21 20 20Z"
+        />
+      </svg>
+    </button>
+    <button id="toggle" aria-label="Play">
+      <svg viewBox="0 0 24 24">
+        <defs>
+          <path id="play" d="M6 4Q6 2 8 3L21 11Q22 12 21 13L8 21Q6 22 6 20Z" />
+          <path id="pause" d="M5 4h5v16H5zM14 4h5v16h-5z" />
+          <path id="stop" d="M5 5h14v14H5z" />
+        </defs>
+        <use id="symbol" href="#play" />
+      </svg>
+    </button>
+    <button id="next" aria-label="Next track">
+      <svg viewBox="0 0 24 24"><use href="#back" /></svg>
+    </button>
+  </body>
+</html>

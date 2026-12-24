@@ -19,6 +19,7 @@ Opening Lyrics on an online song sends relevant title, artist, album, duration o
 ## Library and player
 
 - **Lyrics** automatically checks the [AMLL community collection](https://github.com/amll-dev/amll-ttml-db) for a title and artist match with plausible timing. The metadata index and matching TTML files are retrieved from GitHub and cached locally. Select LRCLIB or import your own TTML, enhanced LRC, QRC, SRT, RichSync JSON or plain text. The [Braccato parsers](https://github.com/better-lyrics/braccato) handle structured formats. Timed syllables drive the word highlight. Translations and romanization depend on the source. Local files, source preferences and timing adjustments stay on this device. Use Forget file to remove an imported lyric.
+- **Floating player** appears automatically when you minimize Stillwave. Drag the song title to move it. Use previous, play/pause and next without restoring the window. Turn off **Settings → Floating player on minimize** to keep it hidden. Restoring Stillwave hides it until the next minimize.
 - **Mini player** opens an always-on-top lyrics window from Lyrics or Now playing. Escape restores the main window.
 - **Sound & settings** includes a five-band equalizer, speed with optional pitch following, sleep timer, output selection when exposed by the system, appearance options, keyboard bindings, autoplay, optional queue restoration, cache controls and a manual GitHub release check. Discord sharing is off by default. It requires a Discord application ID and the desktop client and sends the song title and artist to Discord.
 - **Library** supports public YouTube playlists, search and sorting inside lists, renaming and sharing playlists as .stillwave files, queue editing, song links, history in Discover and track radio. Daily mixes rotate seeds from your library and home picks, then request recommendations from YouTube Music.
@@ -38,9 +39,9 @@ For faster starts, Stillwave may fetch up to 256 KiB from the opening of a likel
 Choose a dedicated installation directory separate from source code and personal files. To run without installing, extract the portable ZIP to a new folder and launch Stillwave.exe. It stores data in your Windows profile.
 
 1. Download the x64 setup executable from [Releases](https://github.com/veki34715-create/Stillwave/releases).
-2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.4.0.txt file.
+2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.4.1.txt file.
 
-       Get-FileHash .\Stillwave-Setup-1.4.0-x64.exe -Algorithm SHA256
+       Get-FileHash .\Stillwave-Setup-1.4.1-x64.exe -Algorithm SHA256
 
 3. Open Stillwave from the Start menu. An internet connection is required for streaming and cloud features. The installer bundles Electron, Python, Node.js, yt-dlp and audio decoding libraries. No separate development tools are needed.
 
