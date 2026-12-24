@@ -147,6 +147,37 @@ if (!app.requestSingleInstanceLock()) {
         ),
       );
       require("./island.cjs")(win, data);
+      // Recover a lost renderer once. Never loop on a persistent startup failure.
+      let lastRecovery = 0;
+      win.webContents.on("render-process-gone", async (_, details) => {
+        if (closing || win.isDestroyed() || details.reason === "clean-exit")
+          return;
+        const now = Date.now();
+        if (now - lastRecovery < 60000) {
+          const { response } = await dialog.showMessageBox({
+            type: "warning",
+            message: "Stillwave stopped responding twice.",
+            detail: "Reopen the player at Home or close Stillwave.",
+            buttons: ["Reopen", "Quit"],
+            cancelId: 1,
+          });
+          if (closing || win.isDestroyed()) return;
+          if (response === 1) return app.quit();
+        }
+        lastRecovery = Date.now();
+        if (win.isMinimized()) win.restore();
+        win.setAlwaysOnTop(false);
+        win.setMinimumSize(780, 580);
+        if (bounds) {
+          win.setBounds(bounds);
+          bounds = null;
+          if (maximized) win.maximize();
+        }
+        win.loadURL(origin).catch((err) => {
+          if (!closing && !win.isDestroyed() && err.code !== "ERR_ABORTED")
+            fail(err);
+        });
+      });
       await win.loadURL(origin);
     })
     .catch((err) => {

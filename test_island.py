@@ -61,11 +61,14 @@ with (
         page.get_by_label("Pause", exact=True).first.wait_for()
 
         def handle(title):
-            h = user.FindWindowW("Chrome_WidgetWin_1", title)
-            pid = ctypes.c_ulong()
-            user.GetWindowThreadProcessId(h, ctypes.byref(pid))
-            assert pid.value == proc.pid, (title, h, pid.value, proc.pid)
-            return h
+            h = 0
+            while True:
+                h = user.FindWindowExW(0, h, "Chrome_WidgetWin_1", title)
+                assert h, title
+                pid = ctypes.c_ulong()
+                user.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                if pid.value == proc.pid:
+                    return h
 
         main = handle(page.title())
         with ctx.expect_page(timeout=8000) as ev:
@@ -74,7 +77,11 @@ with (
         widget.set_default_timeout(5000)
         widget.get_by_text(first, exact=True).wait_for()
         widget.wait_for_timeout(300)
-        h = handle(widget.title())
+        for _ in range(30):
+            h = handle(widget.title())
+            if user.IsWindowVisible(h):
+                break
+            widget.wait_for_timeout(100)
         assert user.IsWindowVisible(h)
         slider = widget.get_by_role("slider", name="Seek")
         slider.click()
@@ -138,6 +145,30 @@ with (
         page.wait_for_timeout(450)
         assert user.IsWindowVisible(h)
         print("Restore, disable, reload and re-enable OK")
+        if "--renderer-recovery" in sys.argv:
+            user.ShowWindow(main, 9)
+            page.wait_for_timeout(300)
+            session = ctx.new_cdp_session(page)
+            try:
+                session.send("Page.crash")
+            except Error:
+                pass
+            # Playwright marks the crashed Page object as unusable. Reconnect
+            # to the same browser and verify the replacement document.
+            time.sleep(2)
+            fresh = pw.chromium.connect_over_cdp("http://127.0.0.1:9389")
+            recovered = next(
+                p
+                for p in fresh.contexts[0].pages
+                if p.url.startswith("http://127.0.0.1:48724")
+            )
+            recovered.set_default_timeout(10000)
+            recovered.get_by_text("Settings", exact=True).first.click()
+            assert recovered.get_by_role(
+                "switch", name="Floating player", exact=False
+            ).is_visible()
+            assert recovered.locator("audio").count() == 1
+            print("Renderer recovery OK")
     finally:
         if "main" in locals():
             user.PostMessageW(main, 0x10, 0, 0)

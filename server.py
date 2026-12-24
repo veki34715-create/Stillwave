@@ -254,14 +254,18 @@ def lyrics(title, name, duration):
     hits = [
         x
         for x in r.json()
-        if abs(x["duration"] - duration) < 5 and x.get("syncedLyrics")
+        if isinstance(x, dict)
+        and isinstance(x.get("duration"), (int, float))
+        and abs(x["duration"] - duration) < 5
+        and isinstance(x.get("syncedLyrics"), str)
+        and x["syncedLyrics"]
     ]
     if not hits:
         return []
     raw = min(hits, key=lambda x: abs(x["duration"] - duration))["syncedLyrics"]
     return [
         dict(at=round(int(m) * 60 + float(s), 3), text=t.strip())
-        for m, s, t in re.findall(r"\[(\d+):([\d.]+)\](.*)", raw)
+        for m, s, t in re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)", raw)
     ]
 
 

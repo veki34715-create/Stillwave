@@ -128,11 +128,97 @@ const nav = [
 const has = (list, t) => list.some((x) => x.id === t?.id);
 const without = (list, t) => list.filter((x) => x.id !== t.id);
 const flip = (list, t) => (has(list, t) ? without(list, t) : [t, ...list]);
+function decodeRoute(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+// Keep the audio element and transport mounted if a catalog component fails.
+class Recovery extends React.Component {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div
+        role="alert"
+        style={{
+          padding: 32,
+          color: "var(--fg,#19191c)",
+          fontFamily: "system-ui",
+        }}
+      >
+        <h2>
+          {this.props.home
+            ? "This page couldn't be displayed"
+            : "Stillwave couldn't open"}
+        </h2>
+        <p>
+          {this.props.home
+            ? "You can keep listening and open another page."
+            : "Try restarting at Home."}
+        </p>
+        {this.props.home && (
+          <button className="primary" onClick={this.props.home}>
+            Go home
+          </button>
+        )}
+        <button
+          className="outline"
+          onClick={() => {
+            history.replaceState(null, "", "#Home");
+            location.reload();
+          }}
+        >
+          Reload Stillwave
+        </button>
+      </div>
+    );
+  }
+}
+function CatalogPage({ render }) {
+  return render();
+}
 function saved(key, initial) {
-  const [val, set] = state(
-    JSON.parse(localStorage.getItem(key) ?? "null") ?? initial,
-  );
-  effect(() => localStorage.setItem(key, JSON.stringify(val)), [val]);
+  const [val, set] = state(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem(key) ?? "null");
+      if (
+        value == null ||
+        typeof value !== typeof initial ||
+        Array.isArray(value) !== Array.isArray(initial)
+      )
+        return initial;
+      if (key === "vol") return Math.max(0, Math.min(1, value));
+      if (key === "sound-v1")
+        return {
+          ...initial,
+          ...value,
+          rate: Number.isFinite(value.rate) ? value.rate : 1,
+          eq:
+            Array.isArray(value.eq) &&
+            value.eq.length === 5 &&
+            value.eq.every(Number.isFinite)
+              ? value.eq
+              : initial.eq,
+        };
+      return value;
+    } catch {
+      return initial;
+    }
+  });
+  effect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch {
+      console.warn("Could not save this preference.");
+    }
+  }, [key, val]);
   return [val, set];
 }
 function B({ label, i: I, active = false, onClick, children, ...rest }) {
@@ -190,7 +276,9 @@ function App({ user }) {
         ? location.hash.slice(1)
         : location.hash.slice(1).replaceAll("%20", " ") || "Home",
     ),
-    [data, setData] = state(null),
+    [result, setResult] = state(null),
+    // A route changes before effects run. Never render a previous route's payload.
+    data = result?.page === page ? result.data : null,
     [error, fail] = state(""),
     [query, setQ] = state(""),
     [slide, setSlide] = state(0),
@@ -203,9 +291,23 @@ function App({ user }) {
     [dark, theme] = saved("dark", false),
     [vol, volume] = saved("vol", 0.72);
   const sessionKey = "queue:" + (user?.id || "guest");
-  const [restored] = state(() =>
-    JSON.parse(localStorage.getItem(sessionKey) || "null"),
-  );
+  const [restored] = state(() => {
+    try {
+      const q = JSON.parse(localStorage.getItem(sessionKey) || "null");
+      if (
+        Array.isArray(q?.songs) &&
+        Number.isInteger(q.index) &&
+        q.index >= 0 &&
+        q.index < q.songs.length &&
+        q.songs.every(
+          (s) =>
+            s?.id && typeof s.name === "string" && Array.isArray(s.artists),
+        )
+      )
+        return q;
+    } catch {}
+    return null;
+  });
   const [queue, setQueue] = state(restored?.songs || []),
     [idx, index] = state(restored?.index || 0),
     [playing, play] = state(false),
@@ -356,7 +458,7 @@ function App({ user }) {
     filterBy("");
     sort("Default");
     if (kind === "search" && id) {
-      const q = decodeURIComponent(id);
+      const q = decodeRoute(id);
       historySet((old) => [q, ...old.filter((x) => x !== q)].slice(0, 12));
     }
   }, [page]);
@@ -466,7 +568,7 @@ function App({ user }) {
     show("");
     options(null);
     setMobile(false);
-    setQ(p.startsWith("search/") ? decodeURIComponent(p.slice(7)) : "");
+    setQ(p.startsWith("search/") ? decodeRoute(p.slice(7)) : "");
   }
   function artist(a) {
     if (a.name === "On this device") {
@@ -521,7 +623,7 @@ function App({ user }) {
     let active = true;
     expand(false);
     main.current.scrollTop = 0;
-    setData(null);
+    setResult(null);
     fail("");
     let path =
       kind === "search"
@@ -531,7 +633,18 @@ function App({ user }) {
           : null;
     if (path)
       get(path)
-        .then((d) => active && setData(d))
+        .then((d) => {
+          if (!active) return;
+          if (!Array.isArray(d?.songs)) throw Error("Invalid catalog response");
+          setResult({
+            page,
+            data: {
+              ...d,
+              artists: Array.isArray(d.artists) ? d.artists : [],
+              albums: Array.isArray(d.albums) ? d.albums : [],
+            },
+          });
+        })
         .catch(
           () =>
             active && fail("This page is unavailable. Try searching again."),
@@ -1008,7 +1121,10 @@ function App({ user }) {
           <div className={"hero slide" + slide} key={slide}>
             <img
               fetchPriority="high"
-              src={featured.img.replace(/=w\d+-h\d+/, "=w1200-h550")}
+              src={(featured.img || "/cover.svg").replace(
+                /=w\d+-h\d+/,
+                "=w1200-h550",
+              )}
               onError={(e) => {
                 if (e.currentTarget.src !== featured.img)
                   e.currentTarget.src = featured.img;
@@ -1185,7 +1301,7 @@ function App({ user }) {
       if (order === "Reverse") arr.reverse();
       return (
         <>
-          <h1>{playlist?.name || decodeURIComponent(page)}</h1>
+          <h1>{playlist?.name || decodeRoute(page)}</h1>
           <div className="actions">
             {playBtn(arr)}
             {playlist && (
@@ -1264,7 +1380,7 @@ function App({ user }) {
     if (data && kind === "search")
       return (
         <>
-          <h1>Results for “{decodeURIComponent(id)}”</h1>
+          <h1>Results for “{decodeRoute(id)}”</h1>
           {!!data.artists.length && (
             <Rail title="Artists">{cards(data.artists, "artist")}</Rail>
           )}
@@ -1497,7 +1613,12 @@ function App({ user }) {
             {user ? null : "Sign in"}
           </B>
         </div>
-        {content()}
+        <Recovery
+          key={page}
+          home={page === "Home" ? undefined : () => go("Home")}
+        >
+          <CatalogPage render={content} />
+        </Recovery>
       </main>
       {track && (
         <footer>
@@ -1932,4 +2053,8 @@ function App({ user }) {
     </div>
   );
 }
-createRoot(document.getElementById("root")).render(<Root App={App} />);
+createRoot(document.getElementById("root")).render(
+  <Recovery>
+    <Root App={App} />
+  </Recovery>,
+);

@@ -7,8 +7,19 @@ export const cloud = createClient(
 );
 const sections = ["liked", "recent", "albums", "following", "lists"];
 const table = () => cloud.from("stillwave_library");
-const read = (key, fallback) =>
-  JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
+function read(key, fallback) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (fallback === null || Array.isArray(fallback))
+      return Array.isArray(value) ? value : fallback;
+    return Array.isArray(value?.items) &&
+      (!value.dirty || Array.isArray(value.base))
+      ? value
+      : fallback;
+  } catch {
+    return fallback;
+  }
+}
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export function Root({ App }) {
