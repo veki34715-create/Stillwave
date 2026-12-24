@@ -76,6 +76,17 @@ with (
         widget.wait_for_timeout(300)
         h = handle(widget.title())
         assert user.IsWindowVisible(h)
+        slider = widget.get_by_role("slider", name="Seek")
+        slider.click()
+        widget.wait_for_timeout(350)
+        assert 27 < page.locator("audio").evaluate("a=>a.currentTime") < 33
+        widget.get_by_label("Restore Stillwave").hover()
+        widget.mouse.wheel(0, -100)
+        widget.wait_for_timeout(450)
+        assert abs(page.locator("audio").evaluate("a=>a.volume") - 0.77) < 0.001
+        widget.wait_for_timeout(900)
+        widget.mouse.move(1, 1)
+        widget.wait_for_timeout(200)
         widget.screenshot(path="release/island-preview.png", omit_background=True)
         for label, target in [
             ("Pause", "Play"),
@@ -108,7 +119,10 @@ with (
         assert widget.evaluate("[screenX,screenY]") == [x + 40, y + 54], (
             widget.evaluate("[screenX,screenY]")
         )
-        user.ShowWindow(main, 9)
+        widget.get_by_label("Restore Stillwave").click()
+        page.wait_for_timeout(400)
+        assert not user.IsWindowVisible(h)
+        print("Seek, scroll volume and artwork restore OK")
         page.get_by_text("Settings", exact=True).first.click()
         pref = page.get_by_role("switch", name="Floating player", exact=False)
         pref.click()

@@ -36,13 +36,13 @@ module.exports = function attachIsland(main, data) {
   }
   function sync() {
     if (!main.isMinimized() || !state?.enabled) {
-      island?.hide();
+      if (island?.isVisible()) island.hide();
       return;
     }
     if (!island) {
       island = new BrowserWindow({
-        width: 390,
-        height: 68,
+        width: 402,
+        height: 76,
         frame: false,
         transparent: true,
         backgroundColor: "#00000000",
@@ -86,13 +86,20 @@ module.exports = function attachIsland(main, data) {
     state = value;
     sync();
   });
-  ipcMain.on("island:control", (e, action) => {
-    if (
-      e.sender !== island?.webContents ||
-      !["previous", "toggle", "next"].includes(action)
+  ipcMain.on("island:control", (e, action, value) => {
+    if (e.sender !== island?.webContents || !island.isVisible()) return;
+    if (action === "restore") {
+      main.restore();
+      main.focus();
+      return;
+    }
+    if (action === "seek") {
+      if (!Number.isFinite(value) || value < 0 || value > 1) return;
+    } else if (
+      !["previous", "toggle", "next", "louder", "quieter"].includes(action)
     )
       return;
-    main.webContents.send("island:action", action);
+    main.webContents.send("island:action", action, value);
   });
   main.on("minimize", sync);
   main.on("restore", () => {

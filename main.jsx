@@ -308,15 +308,40 @@ function App({ user }) {
       img: track?.img,
       playing,
       busy,
+      time,
+      duration,
+      vol,
     });
-  }, [island, track, playing, busy]);
+  }, [island, track, playing, busy, time, duration, vol]);
   effect(
     () =>
-      window.desktop?.onIsland?.((action) => {
+      window.desktop?.onIsland?.((action, value) => {
+        if (action === "seek") return seek(value * duration);
+        if (action === "louder" || action === "quieter")
+          return volume((old) =>
+            Math.min(
+              1,
+              Math.max(
+                0,
+                Math.round((old + (action === "louder" ? 0.05 : -0.05)) * 100) /
+                  100,
+              ),
+            ),
+          );
         if (action === "toggle") toggle();
         else skip(action === "next" ? 1 : -1);
       }),
-    [track, queue, idx, playing, busy, shuffle, home.songs, offline.tracks],
+    [
+      track,
+      queue,
+      idx,
+      playing,
+      busy,
+      shuffle,
+      home.songs,
+      offline.tracks,
+      duration,
+    ],
   );
   effect(() => {
     if (!deadline) return;
@@ -1676,7 +1701,10 @@ function App({ user }) {
                 >
                   <span>
                     <strong>Floating player on minimize</strong>
-                    <small>Drag the song title to move the widget.</small>
+                    <small>
+                      Drag the title to move. Click the artwork to restore
+                      Stillwave or scroll over it to change volume.
+                    </small>
                   </span>
                   <i />
                 </button>
