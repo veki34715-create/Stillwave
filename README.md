@@ -1,20 +1,12 @@
 # Stillwave
 
-[Android APK · 1.5.1](https://github.com/veki34715-create/Stillwave/releases/download/v1.5.1/Stillwave-1.5.1-android.apk) · [Windows x64 · 1.4.0](https://github.com/veki34715-create/Stillwave/releases/tag/v1.4.0) · [MIT license](LICENSE) · [Report an issue](https://github.com/veki34715-create/Stillwave/issues)
+[Download for Windows x64](https://github.com/veki34715-create/Stillwave/releases/latest) · [MIT license](LICENSE) · [Report an issue](https://github.com/veki34715-create/Stillwave/issues)
 
-Stillwave is a music player for Android and Windows with no ads or subscriptions and optional cloud accounts.
-
-## Android 1.5.1
-
-[Install on Android](android/README.md) to play your own files with lock-screen controls, timed lyrics, playlists, a sleep timer and bookmarks. Android opens online tracks in YouTube Music. Use **Follow YouTube** in Stillwave to display lyrics synced to the Android media session. See the [Android guide](android/README.md) for permissions, feature differences and signing instructions.
-
-## Windows
-
-On desktop, search YouTube Music, explore artist discographies, save playlists and follow lyrics as you listen.
+Stillwave is a desktop music player with no ads or subscription and optional cloud accounts. Search YouTube Music, explore an artist's discography, save playlists and follow lyrics as you listen.
 
 ![Stillwave home screen](docs/home.png)
 
-## Windows 1.4
+## New in 1.4
 
 **Lyrics sources.** Open Lyrics to check Better Lyrics (TTML and QQ Music), NetEase, KuGou, YouTube Music and Lyrics.ovh in addition to AMLL and LRCLIB. The selector lists successful matches with timing detail. When YouTube supplies a credit such as Musixmatch, the menu shows it. Auto prioritizes imported lyrics, then word-level sources, followed by timed lines and plain text. A stored choice takes precedence when available. External catalogs can lack a song, match another version, return partial results, or change availability. The Better Lyrics integration uses only publicly cached results.
 
