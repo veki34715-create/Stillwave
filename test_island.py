@@ -130,6 +130,17 @@ with (
         page.wait_for_timeout(400)
         assert not user.IsWindowVisible(h)
         print("Seek, scroll volume and artwork restore OK")
+        page.get_by_label("Queue", exact=True).click()
+        stop = page.get_by_role("button", name="Stop after song")
+        stop.click()
+        assert stop.get_attribute("aria-pressed") == "true"
+        assert page.get_by_role("button", name="Save as playlist").is_disabled()
+        page.locator("audio").evaluate("a=>a.currentTime=a.duration-0.3")
+        page.wait_for_timeout(1200)
+        assert page.locator("audio").evaluate("a=>a.ended&&a.paused")
+        assert stop.get_attribute("aria-pressed") == "false"
+        page.get_by_label("Close", exact=True).first.click()
+        print("Stop after song and local playlist exclusion OK")
         page.get_by_text("Settings", exact=True).first.click()
         pref = page.get_by_role("switch", name="Floating player", exact=False)
         pref.click()

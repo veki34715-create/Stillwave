@@ -68,6 +68,9 @@ import {
 } from "lucide-react";
 import "@fontsource-variable/manrope";
 import "./style.css";
+import "./friends.css";
+import { shuffled, uniqueQueue } from "./queue.js";
+import { Undo2, Copy, Timer, CopyMinus } from "lucide-react";
 
 const get = async (path) => {
   let r = await fetch("/api/" + path);
@@ -333,6 +336,8 @@ function App({ user }) {
     [island, setIsland] = saved("island-on-minimize", true),
     [mini, compact] = state(false),
     [deadline, sleep] = state(0),
+    [undo, rememberQueue] = state(null),
+    [stopAfter, setStopAfter] = state(false),
     [filter, filterBy] = state(""),
     [order, sort] = state("Default"),
     [history, historySet] = saved("search-" + (user?.id || "guest"), []);
@@ -501,6 +506,7 @@ function App({ user }) {
     toast("Saved at " + fmt(at) + " · Saved moments");
   }
   function markLoop() {
+    setStopAfter(false);
     const pos = audio.current.currentTime;
     if (!duration) return;
     if (!section) {
@@ -546,6 +552,97 @@ function App({ user }) {
       toast("Radio unavailable for this track");
     }
   }
+  const currentQueue = queue.length ? queue : home.songs;
+  function changeQueue(songs, position = idx) {
+    rememberQueue({
+      songs: currentQueue,
+      position: idx,
+      after: songs,
+      shuffle,
+    });
+    setQueue(songs);
+    index(position);
+  }
+  function queuePanel() {
+    const clean = uniqueQueue(currentQueue, idx);
+    const upcoming = currentQueue.length - idx - 1;
+    const transferable = currentQueue.filter((t) => !t.local);
+    return (
+      <>
+        <p className="queueHint">
+          {currentQueue.length} tracks · {Math.max(0, upcoming)} up next
+        </p>
+        <div className="queueActions">
+          <B
+            i={Shuffle}
+            disabled={upcoming < 2}
+            onClick={() => {
+              mix(false);
+              changeQueue([
+                ...currentQueue.slice(0, idx + 1),
+                ...shuffled(currentQueue.slice(idx + 1)),
+              ]);
+            }}
+          >
+            Shuffle upcoming
+          </B>
+          <B
+            i={ListPlus}
+            disabled={!transferable.length}
+            onClick={() => create({ songs: transferable })}
+          >
+            Save as playlist
+          </B>
+          <B
+            i={Timer}
+            disabled={!track}
+            aria-pressed={stopAfter}
+            onClick={() => {
+              setStopAfter(!stopAfter);
+              if (!stopAfter) mark(null);
+            }}
+          >
+            Stop after song
+          </B>
+          {clean.songs.length < currentQueue.length && (
+            <B
+              i={CopyMinus}
+              onClick={() => changeQueue(clean.songs, clean.index)}
+            >
+              Remove duplicates
+            </B>
+          )}
+          <B
+            i={Trash2}
+            disabled={currentQueue.length < 2}
+            onClick={() => changeQueue([track], 0)}
+          >
+            Clear other tracks
+          </B>
+          {undo && undo.after === queue && (
+            <B
+              i={Undo2}
+              onClick={() => {
+                setQueue(undo.songs);
+                index(undo.position);
+                mix(undo.shuffle);
+                rememberQueue(null);
+              }}
+            >
+              Undo
+            </B>
+          )}
+        </div>
+        {transferable.length < currentQueue.length && (
+          <p className="queueHint">
+            Local files stay on this device and are excluded from saved
+            playlists.
+          </p>
+        )}
+        {rows(currentQueue, true)}
+      </>
+    );
+  }
   function move(i, to) {
     let a = [...(queue.length ? queue : home.songs)];
     const [item] = a.splice(i, 1);
@@ -554,8 +651,7 @@ function App({ user }) {
     if (i === idx) next = to;
     else if (i < idx && (to < 0 || to >= idx)) next--;
     else if (i > idx && to >= 0 && to <= idx) next++;
-    setQueue(a);
-    index(next);
+    changeQueue(a, next);
   }
   function toast(s) {
     say(s);
@@ -708,6 +804,8 @@ function App({ user }) {
       toast("No available songs");
       return;
     }
+    setStopAfter(false);
+    rememberQueue(null);
     const seq = ++serial.current,
       a = audio.current,
       t = q[n];
@@ -855,14 +953,18 @@ function App({ user }) {
     options(null);
   }
   function finishList(name) {
-    const { t, rename } = creating;
+    const { t, rename, songs } = creating;
     create(null);
     if (!name) return;
     if (rename) {
       edit(lists.map((x) => (x.id === rename.id ? { ...x, name } : x)));
       return;
     }
-    const l = { id: Date.now().toString(), name, songs: t ? [t] : [] };
+    const l = {
+      id: Date.now().toString(),
+      name,
+      songs: songs || (t ? [t] : []),
+    };
     edit([...(lists || []), l]);
     options(null);
     if (!t) go("list/" + l.id);
@@ -1302,8 +1404,40 @@ function App({ user }) {
       return (
         <>
           <h1>{playlist?.name || decodeRoute(page)}</h1>
-          <div className="actions">
+          <div className="actions playlistTools">
             {playBtn(arr)}
+            <B
+              className="listTool"
+              i={Shuffle}
+              disabled={arr.length < 2}
+              onClick={() => {
+                mix(false);
+                start(shuffled(arr));
+              }}
+            >
+              Shuffle play
+            </B>
+            <B
+              className="listTool"
+              i={ListPlus}
+              disabled={!arr.length}
+              onClick={() => {
+                const base = queue.length ? queue : track ? [track] : [];
+                changeQueue([...base, ...arr], base.length ? idx : 0);
+                toast("Added " + arr.length + " to queue");
+              }}
+            >
+              Queue all
+            </B>
+            {playlist && (
+              <B
+                className="listTool"
+                i={Copy}
+                onClick={() => create({ songs: [...playlist.songs] })}
+              >
+                Duplicate
+              </B>
+            )}
             {playlist && (
               <B
                 label="Delete playlist"
@@ -1751,6 +1885,12 @@ function App({ user }) {
           if (Number.isFinite(e.target.duration)) length(e.target.duration);
         }}
         onEnded={() => {
+          if (stopAfter) {
+            setStopAfter(false);
+            mark(null);
+            play(false);
+            return;
+          }
           if (section?.to) {
             seek(section.from);
             audio.current.play();
@@ -1765,6 +1905,7 @@ function App({ user }) {
           </header>
         )}
         <Social
+          settings={() => show("Settings")}
           visible={panel === "Friends"}
           user={user}
           audio={audio}
@@ -1843,20 +1984,7 @@ function App({ user }) {
               </p>
             </>
           ) : panel === "Queue" ? (
-            <>
-              {!!queue.length && (
-                <button
-                  className="outline"
-                  onClick={() => {
-                    setQueue([track]);
-                    index(0);
-                  }}
-                >
-                  Clear other tracks
-                </button>
-              )}
-              {rows(queue.length ? queue : home.songs, true)}
-            </>
+            queuePanel()
           ) : (
             track && (
               <div className="stage">
@@ -1948,7 +2076,7 @@ function App({ user }) {
             <B
               i={ListPlus}
               onClick={() => {
-                setQueue([...(queue.length ? queue : home.songs), menu]);
+                changeQueue([...currentQueue, menu]);
                 options(null);
                 toast("Added to queue");
               }}
@@ -1960,7 +2088,7 @@ function App({ user }) {
               onClick={() => {
                 const a = [...(queue.length ? queue : home.songs)];
                 a.splice(idx + 1, 0, menu);
-                setQueue(a);
+                changeQueue(a);
                 options(null);
                 toast("Playing next");
               }}

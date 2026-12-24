@@ -39,11 +39,18 @@ For faster starts, Stillwave may fetch up to 256 KiB from the opening of a likel
 Choose a dedicated installation directory separate from source code and personal files. To run without installing, extract the portable ZIP to a new folder and launch Stillwave.exe. It stores data in your Windows profile.
 
 1. Download the x64 setup executable from [Releases](https://github.com/veki34715-create/Stillwave/releases).
-2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.4.3.txt file.
+2. Run the installer and choose the installation directory. The installer is unsigned, so Windows may display a publisher warning. To check the download, compare the output of the following command with the release's SHA256SUMS-1.4.4.txt file.
 
-       Get-FileHash .\Stillwave-Setup-1.4.3-x64.exe -Algorithm SHA256
+       Get-FileHash .\Stillwave-Setup-1.4.4-x64.exe -Algorithm SHA256
 
 3. Open Stillwave from the Start menu. An internet connection is required for streaming and cloud features. The installer bundles Electron, Python, Node.js, yt-dlp and audio decoding libraries. No separate development tools are needed.
+
+## Queue and playlist tools
+
+- Open Queue to shuffle only the upcoming tracks, remove duplicates while keeping the current song, or undo the last queue edit before changing tracks.
+- Select **Stop after song** to pause at the end of the current track. Starting another song or setting a loop cancels this one-time option.
+- **Save as playlist** keeps the queue order and excludes local files. **Duplicate** creates a separate copy of a playlist. **Queue all** and **Shuffle play** use the current filtered list.
+- In Friends, preview your name and bio before publishing. Filter for mutual friends, incoming requests or live rooms. Publishing a profile does not share playback.
 
 ## Accounts and playlist imports
 
