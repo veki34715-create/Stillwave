@@ -156,7 +156,7 @@ impl Transfer {
         let mut error: Option<String> = None;
         let mut pending = self.pending.lock().unwrap().take();
         let was_prefetched = pending.is_some();
-        let prefix = self.prefix.lock().unwrap().clone();
+        let prefix = self.prefix.lock().unwrap().take();
         for attempt in 0..2 {
             let resolved = if attempt == 0 {
                 match pending.take() {
@@ -177,18 +177,9 @@ impl Transfer {
                 error = Some(e);
                 break;
             }
-            if let Some(size) = res.filesize {
-                *self.total.lock().unwrap() = Some(size);
-            }
-            let resumed = attempt == 0 && prefix.is_some();
-            let seed = if resumed { prefix.clone() } else { None };
-            if let Some(ref s) = seed {
-                let _ = std::fs::create_dir_all(self.part.parent().unwrap_or(Path::new(".")));
-                let _ = std::fs::write(&self.part, s);
-                self.received
-                    .store(s.len() as u64, Ordering::SeqCst);
-                self.notify.notify_waiters();
-            }
+            // A cached prefix alone cannot establish that the stream is playable.
+            // Publish bytes only after the downloader confirms forward progress.
+            let seed = if attempt == 0 { prefix.clone() } else { None };
             let me = Arc::clone(&self);
             let progress: Arc<dyn Fn(u64, Option<u64>) + Send + Sync> =
                 Arc::new(move |received, total| me.set_progress(received, total));
@@ -220,10 +211,12 @@ impl Transfer {
                     if denied && !was_prefetched {
                         break;
                     }
-                    let received_now = self.received() > 0;
-                    if attempt == 1 || received_now {
+                    // Never switch sources once readers can see the first response.
+                    if attempt == 1 || (self.total().is_some() && self.received() >= READY_BYTES) {
                         break;
                     }
+                    self.received.store(0, Ordering::SeqCst);
+                    *self.total.lock().unwrap() = None;
                 }
             }
         }
@@ -304,29 +297,20 @@ impl Transfer {
                 Some(rem) => (rem as usize).min(CHUNK),
                 None => CHUNK,
             };
-            let seed = t.prefix.lock().unwrap().clone().unwrap_or_default();
-            let mut data;
-            if (pos as usize) < seed.len() {
-                let from = pos as usize;
-                let to = (from + want).min(seed.len());
-                data = seed.slice(from..to);
-            } else {
+            // The downloader writes the accepted prefix to disk before reporting
+            // progress. A rejected or ignored Range must never leak stale bytes.
+            let data = loop {
                 let done = t.is_done();
                 let file = if done { &t.path } else { &t.part };
-                data = read_at_cached(&mut cached, file, pos, want);
-                if data.is_empty() {
-                    if done {
-                        // File may have just been renamed from .part to final; retry once.
-                        data = read_at_cached(&mut cached, &t.part, pos, want);
-                        if data.is_empty() {
-                            return None;
-                        }
-                    } else {
-                        tokio::time::sleep(Duration::from_millis(15)).await;
-                        return Some((Ok(Bytes::new()), (t, pos, remaining, cached)));
-                    }
+                let bytes = read_at_cached(&mut cached, file, pos, want);
+                if !bytes.is_empty() {
+                    break bytes;
                 }
-            }
+                if done || Instant::now() >= deadline {
+                    return None;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            };
             let n = data.len() as u64;
             if n == 0 {
                 return None;
@@ -831,6 +815,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejected_prefix_retries_without_serving_stale_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "abcDEF12345";
+        let download: DownloadFn = Arc::new(|job| Box::pin(async move {
+            if job.seed.is_some() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                return Err("audio status 416".to_string());
+            }
+            std::fs::write(&job.path, b"fresh").unwrap();
+            Ok(())
+        }));
+        let pb = Playback::new(dir.path().to_owned(), true, test_client(),
+            ok_resolver("http://x", 300000), download);
+        pb.inner.lock().unwrap().prefixes.insert(id.into(), Bytes::from(vec![0; PREFIX_SIZE]));
+        let t = pb.prepare(id).await.unwrap();
+        assert!(!t.wait_ready(Duration::from_millis(30)).await);
+        assert!(t.wait_ready(Duration::from_secs(2)).await);
+        assert_eq!(t.failure(), None);
+        let mut stream = Box::pin(t.read_range(0, None));
+        assert_eq!(stream.try_next().await.unwrap().unwrap(), &b"fresh"[..]);
+    }
+
+    #[tokio::test]
     async fn stalled_download_refreshes_url_and_recovers() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let dir = tempfile::tempdir().unwrap();
@@ -846,6 +853,7 @@ mod tests {
             let (mut stalled, _) = listener.accept().await.unwrap();
             let mut buf = [0; 1024];
             stalled.read(&mut buf).await.unwrap();
+            stalled.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\na").await.unwrap();
             let (mut retry, _) = listener.accept().await.unwrap();
             retry.read(&mut buf).await.unwrap();
             retry.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\naudio").await.unwrap();

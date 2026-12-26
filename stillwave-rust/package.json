@@ -1,6 +1,6 @@
 {
   "name": "stillwave-rust",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "Stillwave desktop music player — Rust + Tauri 2 port",
   "private": true,
   "type": "module",

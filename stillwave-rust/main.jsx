@@ -72,8 +72,8 @@ import "./friends.css";
 import { shuffled, uniqueQueue } from "./queue.js";
 import { Undo2, Copy, Timer, CopyMinus } from "lucide-react";
 
-const get = async (path) => {
-  let r = await fetch("/api/" + path);
+const get = async (path, signal) => {
+  let r = await fetch("/api/" + path, { signal });
   if (!r.ok) throw Error("Unavailable");
   return r.json();
 };
@@ -353,6 +353,7 @@ function App({ user }) {
   const partyControl = ref(null);
   const audio = ref(),
     serial = ref(0),
+    retried = ref(false),
     main = ref(),
     timer = ref(),
     search = ref();
@@ -800,7 +801,46 @@ function App({ user }) {
     const next = queue[idx + 1] || (repeat ? queue[0] : null);
     if (!has(offline.tracks, next)) warm(next, true);
   }, [playing, idx, queue, shuffle, repeat]);
-  async function start(q, n = 0, auto = false, from = 0, following = false) {
+  // The initial play promise has its own deadline. Once it resolves, a
+  // stalled media element can stay in "waiting" without rejecting anything.
+  effect(() => {
+    const a = audio.current;
+    if (!track || busy || !playing || track.local || partyControl.current) return;
+    const seq = serial.current;
+    let stall;
+    const clear = () => clearTimeout(stall);
+    function recover() {
+      clear();
+      if (seq !== serial.current || partyControl.current || a.ended ||
+          (a.paused && !a.error) || !a.getAttribute("src")) return;
+      if (!retried.current) {
+        start(queue, idx, false, a.currentTime, false, true);
+      } else {
+        resetPlayback();
+        setFailedTrack(track.id);
+        toast("Playback stalled. Press Play to retry.");
+      }
+    }
+    function waiting() {
+      clear();
+      const position = a.currentTime;
+      stall = setTimeout(() => {
+        if (a.currentTime === position && a.readyState < 3) recover();
+      }, 12000);
+    }
+    a.addEventListener("waiting", waiting);
+    a.addEventListener("playing", clear);
+    a.addEventListener("error", recover);
+    if (a.error) recover();
+    else if (a.readyState < 3) waiting();
+    return () => {
+      clear();
+      a.removeEventListener("waiting", waiting);
+      a.removeEventListener("playing", clear);
+      a.removeEventListener("error", recover);
+    };
+  }, [busy, playing, track, queue, idx]);
+  async function start(q, n = 0, auto = false, from = 0, following = false, retry = false) {
     if (!following && partyControl.current) {
       if (q[n]?.local) return toast("Leave the party to play local tracks");
       if (partyRequest("track", q[n])) return;
@@ -809,7 +849,8 @@ function App({ user }) {
       toast("No available songs");
       return;
     }
-    setStopAfter(false);
+    retried.current = retry;
+    if (!retry) setStopAfter(false);
     rememberQueue(null);
     const seq = ++serial.current,
       a = audio.current,
@@ -1313,7 +1354,10 @@ function App({ user }) {
                     const token = ++serial.current;
                     try {
                       loading(true);
-                      let d = await get("detail/artist/" + featured.id);
+                      let d = await get(
+                        "detail/artist/" + featured.id,
+                        AbortSignal.timeout(15000),
+                      );
                       if (serial.current !== token) return;
                       loading(false);
                       start(d.songs);

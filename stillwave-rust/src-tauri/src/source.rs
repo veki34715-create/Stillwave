@@ -149,13 +149,18 @@ async fn download_to_file(client: &reqwest::Client, job: DownloadJob) -> Result<
     if have > 0 && status.as_u16() == 200 {
         // Server ignored the range: start again from zero.
         have = 0;
-        let _ = std::fs::write(&job.part, b"");
+        std::fs::write(&job.part, b"").map_err(|e| e.to_string())?;
     } else if status.as_u16() == 206 {
-        if let Some(cr) = resp.headers().get(reqwest::header::CONTENT_RANGE) {
-            if let Some(sz) = cr.to_str().ok().and_then(|s| s.rsplit('/').next()).and_then(|s| s.parse::<u64>().ok()) {
-                total = Some(sz);
-            }
+        let range = resp.headers().get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("bytes "))
+            .and_then(|v| v.split_once('/'))
+            .ok_or("Missing audio range")?;
+        let size = range.1.parse::<u64>().map_err(|_| "Invalid audio size")?;
+        if size <= have || range.0 != format!("{have}-{}", size - 1) {
+            return Err("Unexpected audio range".into());
         }
+        total = Some(size);
     } else if status.as_u16() != 200 {
         return Err(format!("audio status {status}"));
     }
@@ -164,18 +169,27 @@ async fn download_to_file(client: &reqwest::Client, job: DownloadJob) -> Result<
             total = Some(have + len);
         }
     }
-    (job.progress)(have, total);
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
         .open(&job.part)
         .map_err(|e| e.to_string())?;
     let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
+    // A trickle of bytes can keep the socket read timeout alive indefinitely.
+    let window = Duration::from_secs(8);
+    let mut deadline = tokio::time::Instant::now() + window;
+    let mut checkpoint = have;
+    while let Some(chunk) = tokio::time::timeout_at(deadline, stream.next()).await
+        .map_err(|_| "Audio transfer timed out")? {
+
         let chunk = chunk.map_err(|e| e.to_string())?;
         file.write_all(&chunk).map_err(|e| e.to_string())?;
         have += chunk.len() as u64;
-        (job.progress)(have, total);
+        if have - checkpoint >= crate::playback::READY_BYTES {
+            checkpoint = have;
+            deadline = tokio::time::Instant::now() + window;
+            (job.progress)(have, total);
+        }
     }
     file.flush().map_err(|e| e.to_string())?;
     drop(file);
