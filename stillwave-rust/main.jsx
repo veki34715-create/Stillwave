@@ -428,16 +428,16 @@ function App({ user }) {
       vol,
     });
     send();
-    // The floating controls only exist while minimized.
+    // Send playback ticks only while the native floating window is open.
     const refresh = () => {
-      if (island && document.hidden) send();
+      if (island && window.desktop?.islandVisible?.()) send();
     };
     const player = audio.current;
     player.addEventListener("timeupdate", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("island-ready", refresh);
     return () => {
       player.removeEventListener("timeupdate", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("island-ready", refresh);
     };
   }, [island, track, playing, busy, duration, vol]);
   effect(

@@ -43,6 +43,8 @@ struct Shell {
     island_enabled: AtomicBool,
     island_placed: AtomicBool,
     island_visible: AtomicBool,
+    island_pending: AtomicBool,
+    island_worker: tokio::sync::Mutex<()>,
 }
 
 /// Script injected before any page script in both windows:
@@ -228,6 +230,7 @@ fn reveal_island(app: &AppHandle) {
         place_island(app);
         let _ = island.show();
         app.state::<Shell>().island_visible.store(true, Ordering::SeqCst);
+        let _ = app.emit_to("main", "island-visible", true);
     }
 }
 
@@ -255,6 +258,7 @@ fn reconcile_island(app: &AppHandle) {
                     let _ = island.hide();
                 }
                 shell.island_visible.store(false, Ordering::SeqCst);
+                let _ = app.emit_to("main", "island-visible", false);
                 shell.island_placed.store(false, Ordering::SeqCst);
                 let _ = island.destroy();
             }
@@ -266,7 +270,17 @@ fn sync_island(app: &AppHandle) {
     // Defer to the event loop: creating or destroying a WebView2 window inside
     // a window event handler can deadlock on Windows.
     let a = app.clone();
-    let _ = app.run_on_main_thread(move || reconcile_island(&a));
+    // run_on_main_thread can execute inline from a resize callback. Build
+    // WebViews off the event thread and coalesce repeated move/resize events.
+    if app.state::<Shell>().island_pending.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let shell = a.state::<Shell>();
+        let _guard = shell.island_worker.blocking_lock();
+        shell.island_pending.store(false, Ordering::SeqCst);
+        reconcile_island(&a);
+    });
 }
 
 fn capture_state(app: &AppHandle) {
@@ -528,6 +542,8 @@ pub fn run() {
         island_enabled: AtomicBool::new(false),
         island_placed: AtomicBool::new(false),
         island_visible: AtomicBool::new(false),
+        island_pending: AtomicBool::new(false),
+        island_worker: tokio::sync::Mutex::new(()),
     };
     let _ = shell.port;
 

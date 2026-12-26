@@ -2,7 +2,15 @@
   const T = window.__TAURI__;
   if (!T || window.desktop) return;
   const invoke = T.core.invoke;
+  // WebView2 visibility does not reliably reflect Windows minimization.
+  // Subscribe once for the lifetime of this WebView.
+  let controlsVisible = false;
+  T.event.listen("island-visible", ({ payload }) => {
+    controlsVisible = payload === true;
+    if (controlsVisible) window.dispatchEvent(new Event("island-ready"));
+  }).catch(() => { controlsVisible = true; });
   window.desktop = {
+    islandVisible: () => controlsVisible,
     version: () => invoke("app_version"),
     release: () => invoke("open_release"),
     mini: (on) => invoke("set_mini", { on: !!on }),
