@@ -2,6 +2,8 @@
 
 Download **Stillwave_3.0.0_x64-setup.exe** for a per-user installation or extract **Stillwave_3.0.0_x64-portable.zip** and run Stillwave.exe. Quit earlier versions first. Microsoft Edge WebView2 is required. The binaries are unsigned.
 
+> **Online playback caveat** — YouTube Music returned HTTP 403 during final live search testing after earlier successful requests. Cached search results and local playback worked. Fresh searches and online playback may be unavailable while the provider refuses requests. End-to-end streaming is unverified.
+
 ## Changes
 
 - The Rust and Tauri application is now the sole Windows build. The previous Electron and Python implementation remains accessible at tag v2.0.
@@ -13,7 +15,7 @@ Download **Stillwave_3.0.0_x64-setup.exe** for a per-user installation or extrac
 
 The WebView2 profile identifier, CSS, player controls and cloud schema are retained. The interface still runs React and the package includes yt-dlp. Local acoustic alignment still lacks an ONNX runtime. Lyric timing depends on the selected source. Online availability varies by provider.
 
-47 Rust unit tests, 4 HTTP integration tests and 4 JavaScript tests passed. Windows checks covered local WAV import, playback, seeking, pause, bookmarking and live catalog search. Floating controls opened and closed in three consecutive cycles, taking 0.6 to 5.4 seconds to open. The installer payload was checked against the portable binaries. The installation flow, every external provider, live account synchronization and Discord were not fully tested.
+47 Rust unit tests, 4 HTTP integration tests and 4 JavaScript tests passed. Windows checks covered local WAV import, playback, seeking, pause, bookmarking and cached catalog search. Floating controls opened and closed in three consecutive cycles, taking 0.6 to 5.4 seconds to open. The installer payload was checked against the portable binaries. The installation flow, every external provider, live account synchronization and Discord were not fully tested.
 
 ## Windows playback measurements
 
