@@ -4,6 +4,8 @@
 
 Sign in, publish a listening profile and open **Friends → Start party**. Copy your invitation and send it privately. Everyone else opens **Friends**, pastes the code and chooses **Join**. Use version 3.1.0 on every device.
 
+The code field and Join button stay inside the invitation form and stack on narrow panels.
+
 Everyone sees the roster. The leader controls each session separately. New arrivals start in **Listen only**.
 
 | Access | What a member can do |

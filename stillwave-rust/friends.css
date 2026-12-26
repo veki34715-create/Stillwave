@@ -266,7 +266,6 @@
   color: var(--sub);
 }
 .partyBox .partyLine,
-.partyBox form,
 .partyRights {
   display: flex;
   align-items: center;
@@ -284,6 +283,31 @@
   border-radius: 11px;
   padding: 10px;
   font: inherit;
+}
+/* The search bar's fixed form height cannot accommodate two padded controls. */
+.friends .partyBox > form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 10px;
+  gap: 10px;
+}
+.friends .partyBox > form input {
+  width: 100%;
+}
+.friends .partyBox > form:focus-within {
+  border-color: var(--red);
+}
+@container (max-width: 345px) {
+  .friends .partyBox > form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .friends .partyBox > form button {
+    justify-content: center;
+  }
 }
 .partyBox input[readonly] {
   font-family: monospace;
