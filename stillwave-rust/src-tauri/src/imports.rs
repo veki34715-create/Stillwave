@@ -12,6 +12,8 @@ use std::time::Duration;
 use unicode_normalization::UnicodeNormalization;
 use url::Url;
 
+const MAX_OPTIONS: usize = 4;
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Track {
     pub title: String,
@@ -515,11 +517,9 @@ pub fn rank(track: &Track, candidates: &[Value]) -> (bool, Vec<Value>) {
         );
         if seen.insert(key) {
             options.push(c.clone());
-            if options.len() == 4 {
-                break;
-            }
         }
     }
+    options.truncate(MAX_OPTIONS);
     (exact, options)
 }
 
