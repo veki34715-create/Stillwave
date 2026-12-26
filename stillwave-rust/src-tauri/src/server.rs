@@ -308,10 +308,18 @@ pub fn canonical(value: &str) -> String {
 
 async fn search_cached(st: &Shared, q: &str, kind: &str) -> Result<Vec<Value>, String> {
     let key = memo::key("search", &[q, kind]);
-    let raw: Vec<Value> = memo::memo_json(&st.cache, &key, memo::TTL, || async {
+    let mut raw: Vec<Value> = memo::memo_json(&st.cache, &key, memo::TTL, || async {
         ytmusic::search(q, kind).await
     })
     .await?;
+    if raw.is_empty() {
+        // An empty list is not worth keeping: earlier builds cached these
+        // while the parser was broken. Ask YouTube Music again and replace it.
+        raw = ytmusic::search(q, kind).await?;
+        if !raw.is_empty() {
+            let _ = memo::write(&memo::path_for(&st.cache, &key), &raw);
+        }
+    }
     Ok(match kind {
         "songs" => shape_songs(&raw),
         "artists" => raw.iter().filter(|x| x["id"].as_str().map(|s| !s.is_empty()).unwrap_or(false)).map(shape_artist).collect(),
@@ -395,7 +403,14 @@ async fn catalog(kind: &str, id: &str) -> Result<Value, String> {
         let albums: Vec<Value> = d["albums"].as_array().cloned().unwrap_or_default().iter().map(shape_album).collect();
         let related: Vec<Value> = d["artists"].as_array().cloned().unwrap_or_default().iter().map(shape_artist).collect();
         let sub_raw = d["sub"].as_str().unwrap_or("");
-        let sub = if sub_raw.to_lowercase().contains("subscriber") { sub_raw } else { "" };
+        let sub_l = sub_raw.to_lowercase();
+        let sub = if sub_l.contains("monthly audience") {
+            sub_raw.split(" monthly audience").next().unwrap_or("").trim()
+        } else if sub_l.contains("subscriber") {
+            sub_raw
+        } else {
+            ""
+        };
         Ok(json!({
             "id": id, "name": name, "img": photo(d["img"].as_str().unwrap_or(""), 480),
             "bio": Value::Null, "sub": sub, "songs": songs, "albums": albums, "artists": related
@@ -408,7 +423,27 @@ async fn detail_api(State(st): State<Shared>, AxPath((kind, id)): AxPath<(String
         return json_err(StatusCode::BAD_REQUEST, "");
     }
     let key = memo::key("catalog", &[&kind, &id]);
-    let res: Result<Value, String> = memo::memo_json(&st.cache, &key, memo::TTL, || catalog(&kind, &id)).await;
+    let mut res: Result<Value, String> = memo::memo_json(&st.cache, &key, memo::TTL, || catalog(&kind, &id)).await;
+    let empty = res
+        .as_ref()
+        .map(|v| {
+            let songs = v["songs"].as_array().map(|a| a.is_empty()).unwrap_or(true);
+            let albums = v["albums"].as_array().map(|a| a.is_empty()).unwrap_or(true);
+            let tracks = v["tracks"].as_array().map(|a| a.is_empty()).unwrap_or(true);
+            songs && albums && tracks
+        })
+        .unwrap_or(false);
+    if empty {
+        match catalog(&kind, &id).await {
+            Ok(fresh) => {
+                if !fresh["songs"].as_array().map(|a| a.is_empty()).unwrap_or(true) {
+                    let _ = memo::write(&memo::path_for(&st.cache, &key), &fresh);
+                }
+                res = Ok(fresh);
+            }
+            Err(e) => res = Err(e),
+        }
+    }
     match res {
         Ok(v) => Json(v).into_response(),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, &e),

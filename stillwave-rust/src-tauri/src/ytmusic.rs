@@ -100,6 +100,23 @@ fn watch_id(v: &Value) -> Option<String> {
     None
 }
 
+/// Text node of a `flexColumns`/`fixedColumns` entry. Current responses wrap it
+/// in `musicResponsiveListItemFlexColumnRenderer` / `...FixedColumnRenderer`;
+/// older ones put `text` directly on the entry.
+fn column_text(col: &Value) -> Value {
+    let inner = col
+        .get("musicResponsiveListItemFlexColumnRenderer")
+        .or_else(|| col.get("musicResponsiveListItemFixedColumnRenderer"))
+        .unwrap_or(col);
+    inner.get("text").cloned().unwrap_or(Value::Null)
+}
+
+fn is_time_token(t: &str) -> bool {
+    let parts: Vec<&str> = t.trim().split(':').collect();
+    (parts.len() == 2 || parts.len() == 3)
+        && parts.iter().all(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// Parse "3:45" / "1:02:03" into seconds.
 pub fn parse_duration(s: &str) -> f64 {
     let mut total = 0f64;
@@ -124,7 +141,8 @@ fn parse_artists(col: &Value) -> Vec<Value> {
             }
         } else if out.is_empty() || t != "•" {
             // Names without a browse endpoint (rare) are kept as plain names.
-            if t.contains('•') {
+            // Skip separators, durations and play counts that share the column.
+            if t.contains('•') || is_time_token(t) || t.contains(" play") || t.contains(" view") {
                 continue;
             }
             let maybe_artist_token = col.get("runs").is_some();
@@ -145,28 +163,50 @@ fn parse_artists(col: &Value) -> Vec<Value> {
 
 /// Normalize a song entry into the API song shape.
 fn song_from_renderer(r: &Value) -> Option<Value> {
-    let cols = r.get("flexColumns").and_then(|c| c.as_array())?;
-    let name = text_of(cols.first()?.get("text")?);
+    let cols: Vec<Value> = r.get("flexColumns")?.as_array()?.iter().map(column_text).collect();
+    let name = text_of(cols.first()?);
     if name.is_empty() {
         return None;
     }
-    let artists = cols.get(1).map(|c| parse_artists(c.get("text").unwrap_or(&Value::Null))).unwrap_or_default();
-    let album = cols.get(2).and_then(|c| {
-        let col = c.get("text")?;
-        let t = text_of(col);
-        if t.is_empty() {
-            None
-        } else {
-            let run = runs(col).into_iter().next();
-            let id = run.and_then(browse_id);
-            Some(json!({"id": id, "name": t}))
-        }
+    let artists = cols.get(1).map(parse_artists).unwrap_or_default();
+    // The album sits in an `MPREb...` run of the metadata columns. Older
+    // responses had a dedicated album column; current ones append it to the
+    // "Artists • Album • duration" column.
+    let album = cols.iter().skip(1).find_map(|col| {
+        runs(col).into_iter().find_map(|run| {
+            let id = browse_id(run)?;
+            if !id.starts_with("MPREb") {
+                return None;
+            }
+            let t = run.get("text").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            if t.is_empty() {
+                None
+            } else {
+                Some(json!({"id": id, "name": t}))
+            }
+        })
     });
-    let duration = r
+    let mut duration = r
         .get("fixedColumns")
-        .and_then(|f| f.get(0))
-        .map(|f| parse_duration(&text_of(f.get("text").unwrap_or(&Value::Null))))
+        .and_then(|f| f.as_array())
+        .and_then(|f| f.first())
+        .map(|f| parse_duration(&text_of(&column_text(f))))
         .unwrap_or(0.0);
+    if duration <= 0.0 {
+        duration = cols
+            .iter()
+            .skip(1)
+            .flat_map(|c| runs(c).into_iter().rev())
+            .find_map(|run| {
+                let t = run.get("text")?.as_str()?.trim();
+                if is_time_token(t) {
+                    Some(parse_duration(t))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0.0);
+    }
     if r.get("isAvailable").and_then(|v| v.as_bool()) == Some(false) {
         return None;
     }
@@ -193,11 +233,25 @@ fn song_from_renderer(r: &Value) -> Option<Value> {
     }))
 }
 
+/// Current artist/album rows keep the target id on the row itself instead of
+/// on the name run.
+fn row_browse_id(r: &Value) -> Option<String> {
+    let id = r.get("navigationEndpoint")?.get("browseEndpoint")?.get("browseId")?.as_str()?;
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_string())
+    }
+}
+
 fn artist_from_renderer(r: &Value) -> Option<Value> {
-    let cols = r.get("flexColumns")?.as_array()?;
-    let name = text_of(cols.first()?.get("text")?);
-    let sub = cols.get(1).map(|c| text_of(c.get("text").unwrap_or(&Value::Null))).unwrap_or_default();
-    let id = runs(cols.first()?.get("text")?).into_iter().find_map(browse_id);
+    let cols: Vec<Value> = r.get("flexColumns")?.as_array()?.iter().map(column_text).collect();
+    let name = text_of(cols.first()?);
+    let sub = cols.get(1).map(text_of).unwrap_or_default();
+    let id = runs(cols.first()?)
+        .into_iter()
+        .find_map(browse_id)
+        .or_else(|| row_browse_id(r));
     let img = r
         .get("thumbnail")
         .and_then(|t| t.get("musicThumbnailRenderer"))
@@ -209,15 +263,18 @@ fn artist_from_renderer(r: &Value) -> Option<Value> {
 }
 
 fn album_from_renderer(r: &Value) -> Option<Value> {
-    let cols = r.get("flexColumns")?.as_array()?;
-    let name = text_of(cols.first()?.get("text")?);
-    let sub = cols.get(1).map(|c| text_of(c.get("text").unwrap_or(&Value::Null))).unwrap_or_default();
-    let id = runs(cols.first()?.get("text")?).into_iter().find_map(browse_id);
+    let cols: Vec<Value> = r.get("flexColumns")?.as_array()?.iter().map(column_text).collect();
+    let name = text_of(cols.first()?);
+    let sub = cols.get(1).map(text_of).unwrap_or_default();
+    let id = runs(cols.first()?)
+        .into_iter()
+        .find_map(browse_id)
+        .or_else(|| row_browse_id(r));
     let img = r
         .get("thumbnail")
         .and_then(|t| t.get("musicThumbnailRenderer"))
         .and_then(|m| thumb(m.get("thumbnail").unwrap_or(&Value::Null)));
-    if name.is_empty() || id.is_none() {
+    if name.is_empty() || !id.as_deref().map(|i| i.starts_with("MPREb")).unwrap_or(false) {
         return None;
     }
     Some(json!({"id": id, "name": name, "img": img, "sub": sub}))
@@ -407,6 +464,7 @@ fn find_header_title(v: &Value) -> Option<String> {
         "musicEditablePlaylistDetailHeaderRenderer",
         "musicDetailHeaderRenderer",
         "musicResponsiveHeaderRenderer",
+        "musicImmersiveHeaderRenderer",
         "musicVisualHeaderRenderer",
     ] {
         if let Some(h) = find_key(v, key) {
@@ -454,6 +512,69 @@ fn find_all_key<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
     }
 }
 
+/// Artists listed in a header's `straplineTextOne` (album pages).
+fn header_artists(h: Option<&Value>) -> Vec<Value> {
+    let Some(h) = h else { return Vec::new() };
+    runs(h.get("straplineTextOne").unwrap_or(&Value::Null))
+        .into_iter()
+        .filter_map(|r| {
+            let t = r.get("text").and_then(|x| x.as_str()).unwrap_or("").trim();
+            if t.is_empty() || t == "•" {
+                return None;
+            }
+            Some(json!({"id": browse_id(r), "name": t}))
+        })
+        .collect()
+}
+
+/// Cards in an artist page's carousels ("Albums", "Singles & EPs",
+/// "Fans might also like") use `musicTwoRowItemRenderer`.
+fn collect_artist_shelves(v: &Value, albums: &mut Vec<Value>, artists: &mut Vec<Value>) {
+    let mut shelves = Vec::new();
+    find_all_key(v, "musicCarouselShelfRenderer", &mut shelves);
+    for shelf in shelves {
+        let title = text_of(
+            shelf
+                .get("header")
+                .and_then(|h| h.get("musicCarouselShelfBasicHeaderRenderer"))
+                .and_then(|h| h.get("title"))
+                .unwrap_or(&Value::Null),
+        )
+        .to_lowercase();
+        let want_albums = title.contains("album") || title.contains("single");
+        let want_artists = title.contains("fans might also like") || title.contains("similar");
+        if !want_albums && !want_artists {
+            continue;
+        }
+        let mut items = Vec::new();
+        if let Some(contents) = shelf.get("contents") {
+            find_all_key(contents, "musicTwoRowItemRenderer", &mut items);
+        }
+        for it in items {
+            let id = it
+                .get("navigationEndpoint")
+                .and_then(|n| n.get("browseEndpoint"))
+                .and_then(|b| b.get("browseId"))
+                .and_then(|b| b.as_str())
+                .unwrap_or("");
+            let name = text_of(it.get("title").unwrap_or(&Value::Null));
+            if name.is_empty() {
+                continue;
+            }
+            let sub = text_of(it.get("subtitle").unwrap_or(&Value::Null));
+            let img = it
+                .get("thumbnailRenderer")
+                .and_then(|t| t.get("musicThumbnailRenderer"))
+                .and_then(|m| thumb(m.get("thumbnail").unwrap_or(&Value::Null)));
+            if want_albums && id.starts_with("MPREb") {
+                albums.push(json!({"id": id, "name": name, "img": img, "sub": sub}));
+            } else if want_artists && id.starts_with("UC") {
+                artists.push(json!({"id": id, "name": name, "img": img, "sub": sub}));
+            }
+        }
+    }
+}
+
 /// Browse a playlist-like page for album (MPREb...) or artist (UC.../MPl...) ids.
 pub async fn detail(kind: &str, id: &str) -> Result<Value, String> {
     let v = post("browse", json!({"browseId": id})).await?;
@@ -462,8 +583,8 @@ pub async fn detail(kind: &str, id: &str) -> Result<Value, String> {
     let songs: Vec<Value> = renderers.iter().filter_map(song_from_renderer).filter(|s| s["videoId"].is_string()).collect();
     let title = find_header_title(&v).unwrap_or_default();
     let img = first_thumb_in(v.get("header").unwrap_or(&v));
-    let subtitle = find_key(&v, "musicDetailHeaderRenderer")
-        .or_else(|| find_key(&v, "musicResponsiveHeaderRenderer"))
+    let list_header = find_key(&v, "musicDetailHeaderRenderer").or_else(|| find_key(&v, "musicResponsiveHeaderRenderer"));
+    let subtitle = list_header
         .map(|h| {
             h.get("subtitle")
                 .or_else(|| h.get("straplineTextOne"))
@@ -487,12 +608,21 @@ pub async fn detail(kind: &str, id: &str) -> Result<Value, String> {
     Ok(match kind {
         "album" => json!({
             "id": id, "name": title, "title": title, "img": img,
-            "sub": subtitle, "year": year, "tracks": songs
+            "sub": subtitle, "year": year, "tracks": songs,
+            "artists": header_artists(list_header)
         }),
-        "artist" => json!({
-            "id": id, "name": title, "img": img, "sub": "Artist",
-            "songs": songs, "albums": albums, "artists": artists
-        }),
+        "artist" => {
+            let immersive = find_key(&v, "musicImmersiveHeaderRenderer");
+            let artist_sub = immersive
+                .and_then(|h| h.get("monthlyListenerCount"))
+                .map(text_of)
+                .unwrap_or_else(|| "Artist".to_string());
+            collect_artist_shelves(&v, &mut albums, &mut artists);
+            json!({
+                "id": id, "name": title, "img": img, "sub": artist_sub,
+                "songs": songs, "albums": albums, "artists": artists
+            })
+        }
         _ => json!({"id": id, "name": title, "img": img, "tracks": songs}),
     })
 }
@@ -573,6 +703,53 @@ mod tests {
         let names: Vec<&str> = s["artists"].as_array().unwrap().iter().filter_map(|a| a["name"].as_str()).collect();
         assert_eq!(names, vec!["The Weeknd"]);
         assert_eq!(artists_text(&s), "The Weeknd");
+    }
+
+    #[test]
+    fn wrapped_renderer_parsing() {
+        // Current YouTube Music layout: each column is wrapped in
+        // musicResponsiveListItemFlexColumnRenderer and the duration is the
+        // last run of the metadata column (no fixedColumns).
+        let r = json!({
+            "playlistItemData": {"videoId": "dQw4w9WgXcQ"},
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "As You Are"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                    {"text": "The Weeknd", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC0WP5P-ufpRfjbNszN6spMw"}}},
+                    {"text": " • "},
+                    {"text": "Beauty Behind The Madness", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_abc"}}},
+                    {"text": " • "},
+                    {"text": "5:41"}
+                ]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "39M plays"}]}}}
+            ],
+            "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/x"}]}}}
+        });
+        let s = song_from_renderer(&r).unwrap();
+        assert_eq!(s["id"], "dQw4w9WgXcQ");
+        assert_eq!(s["name"], "As You Are");
+        assert_eq!(s["duration"], 341.0);
+        assert_eq!(s["album"]["id"], "MPREb_abc");
+        assert_eq!(s["album"]["name"], "Beauty Behind The Madness");
+        let names: Vec<&str> = s["artists"].as_array().unwrap().iter().filter_map(|a| a["name"].as_str()).collect();
+        assert_eq!(names, vec!["The Weeknd"]);
+        // Search rows carry the target id on the row, not on the name run.
+        let artist = json!({
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "UClYV6hHlupm_S_ObS1W-DYw"}},
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "The Weeknd"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist • 272M monthly audience"}]}}}
+            ]
+        });
+        assert_eq!(artist_from_renderer(&artist).unwrap()["id"], "UClYV6hHlupm_S_ObS1W-DYw");
+        let album = json!({
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_1"}},
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Trilogy"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Album • The Weeknd • 2012"}]}}}
+            ]
+        });
+        assert_eq!(album_from_renderer(&album).unwrap()["sub"], "Album • The Weeknd • 2012");
     }
 
     #[test]
