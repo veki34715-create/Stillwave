@@ -19,7 +19,7 @@ export function useSound(audio, settings) {
       const filters = hz.map((v, i) => {
         const f = ctx.createBiquadFilter();
         f.frequency.value = v;
-        f.type = i === 0 ? "lowshelf" : i === 4 ? "highshelf" : "peaking";
+        f.type = i === 0 ? "lowshelf" : i === hz.length - 1 ? "highshelf" : "peaking";
         return f;
       });
       const gain = ctx.createGain();
