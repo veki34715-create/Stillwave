@@ -169,7 +169,13 @@ impl Transfer {
             let res = match resolved {
                 Ok(r) => r,
                 Err(e) => {
+                    // A second cold start after a resolver timeout cannot fit
+                    // into the player's startup budget.
+                    let timed_out = e.contains("timed out");
                     error = Some(e);
+                    if timed_out {
+                        break;
+                    }
                     continue;
                 }
             };
@@ -451,26 +457,45 @@ impl Playback {
     }
 
     /// Start resolving `id` in the background and register it as pending.
-    fn schedule_resolve(self: &Arc<Self>, id: &str) -> Arc<PendingState> {
+    fn schedule_resolve(self: &Arc<Self>, id: &str, urgent: bool, metadata_only: bool) -> bool {
         let state = Arc::new(PendingState {
             result: Mutex::new(None),
             notify: Notify::new(),
         });
+        // Reserve under the same lock as prepare. Only count work in flight:
+        // completed lookups used to block all subsequent warmups for 20 minutes.
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.pending.contains_key(id) || inner.active.contains_key(id) {
+                return true;
+            }
+            let running = inner.pending.values()
+                .filter(|p| p.state.result.lock().unwrap().is_none()).count();
+            if running >= if urgent { 2 } else { 1 } {
+                return false;
+            }
+            if inner.pending.len() >= MAX_PENDING {
+                if let Some(oldest) = inner.pending.iter()
+                    .filter(|(_, p)| p.state.result.lock().unwrap().is_some())
+                    .min_by_key(|(_, p)| p.stamp).map(|(k, _)| k.clone()) {
+                    inner.pending.remove(&oldest);
+                    inner.prefixes.remove(&oldest);
+                }
+            }
+            inner.pending.insert(id.to_owned(), Pending {
+                stamp: Instant::now(), state: Arc::clone(&state),
+            });
+        }
         let fut = (self.resolve)(id.to_string());
-        let st = Arc::clone(&state);
+        let st = state;
         let pb = Arc::clone(self);
         let video = id.to_string();
-        {
-            let mut inner = pb.inner.lock().unwrap();
-            inner
-                .pending
-                .insert(video.clone(), Pending { stamp: Instant::now(), state: Arc::clone(&state) });
-        }
         tokio::spawn(async move {
             let result = fut.await;
             let ok = result.clone().ok();
             *st.result.lock().unwrap() = Some(result);
             st.notify.notify_waiters();
+            if metadata_only { return; }
             if let Some(res) = ok {
                 if let Some(size) = res.filesize {
                     if size > PREFIX_SIZE as u64 {
@@ -492,7 +517,7 @@ impl Playback {
                 }
             }
         });
-        state
+        true
     }
 
     async fn fetch_prefix(self: Arc<Self>, id: String, state: Arc<PendingState>, res: Resolved) {
@@ -556,37 +581,15 @@ impl Playback {
 
     /// `GET /api/warm/{id}` semantics. Returns whether the warm request was accepted.
     pub async fn warm(self: &Arc<Self>, id: &str, urgent: bool) -> bool {
+        self.preload(id, urgent, false)
+    }
+
+    pub fn preload(self: &Arc<Self>, id: &str, urgent: bool, metadata_only: bool) -> bool {
         if !valid_id(id) {
             return false;
         }
         self.prune();
-        if self.has_file(id) {
-            return true;
-        }
-        {
-            let mut inner = self.inner.lock().unwrap();
-            if inner.pending.contains_key(id) || inner.active.contains_key(id) {
-                return true;
-            }
-            let count = inner.pending.len();
-            // Three warm requests are queued normally; an urgent one may take a fourth slot.
-            if count >= 3 && !(urgent && count < 4) {
-                return false;
-            }
-            if count >= MAX_PENDING {
-                if let Some(oldest) = inner
-                    .pending
-                    .iter()
-                    .min_by_key(|(_, p)| p.stamp)
-                    .map(|(k, _)| k.clone())
-                {
-                    inner.pending.remove(&oldest);
-                    inner.prefixes.remove(&oldest);
-                }
-            }
-        }
-        self.schedule_resolve(id);
-        true
+        self.has_file(id) || self.schedule_resolve(id, urgent, metadata_only)
     }
 
     /// Ensure a transfer is running for `id`. Returns the transfer task handle
@@ -945,6 +948,28 @@ mod tests {
         }
         assert_eq!(got.len(), DATA.len());
         assert!(pb.has_file("abcDEF12345"));
+    }
+
+    #[tokio::test]
+    async fn ready_lookups_do_not_block_new_tracks_or_restart_on_play() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicU64::new(0));
+        let counter = calls.clone();
+        let resolve: ResolveFn = Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(Resolved::default()) })
+        });
+        let pb = Playback::new(dir.path().into(), true, test_client(), resolve, byte_downloader(b"ok", 0));
+        for n in 0..35 {
+            let id = format!("{n:011}");
+            assert!(pb.preload(&id, false, true));
+            let state = pb.inner.lock().unwrap().pending[&id].state.clone();
+            await_pending(&state).await.unwrap();
+            assert!(pb.pending_len() <= MAX_PENDING);
+        }
+        let t = pb.prepare("00000000034").await.unwrap();
+        assert!(t.wait_ready(Duration::from_secs(1)).await);
+        assert_eq!(calls.load(Ordering::SeqCst), 35);
     }
 
     #[tokio::test]

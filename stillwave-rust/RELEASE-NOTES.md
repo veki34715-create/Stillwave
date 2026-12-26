@@ -1,8 +1,8 @@
-# Stillwave 3.1.1 for Windows x64
+# Stillwave 3.1.2 for Windows x64
 
-- Stillwave now retries a stream that sends too little data to start playback, even when the connection stays open.
-- Prefetched audio waits for the server to confirm the next part of the track. If the server rejects the requested range, Stillwave can restart the download without mixing old and new audio.
-- During solo playback, the player tries to resume a stalled stream once from the last position. Artist spotlight requests also have a time limit.
-- The Friends tab keeps the party code field and Join button inside the invitation form on narrow screens.
+- Stillwave looks up the selected track in advance and reuses the result when you press Play. Completed lookups no longer block new tracks.
+- Slower online lookups have time to finish without restarting after 14 seconds.
+- Clicking the same track again while it loads keeps the current request. The player still lets you cancel or switch tracks.
+- The player shows elapsed time and separates connecting from starting playback.
 
-Tracks that the provider declines may still be unavailable.
+Startup time still depends on the network and provider availability.

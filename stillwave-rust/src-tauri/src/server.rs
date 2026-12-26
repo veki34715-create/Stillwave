@@ -344,9 +344,9 @@ async fn search_api(State(st): State<Shared>, q: Query<HashMap<String, String>>)
         Ok(v) => v,
         Err(e) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, &e),
     };
-    for s in songs.iter().take(2) {
+    for s in songs.iter().take(1) {
         if let Some(id) = s["id"].as_str() {
-            st.playback.warm(id, false).await;
+            st.playback.preload(id, false, true);
         }
     }
     Json(json!({
@@ -823,11 +823,16 @@ async fn warm_api(
     if st.playback.media(&id).is_none() {
         return json_err(StatusCode::BAD_REQUEST, "");
     }
-    let urgent = query_map(q)
+    let params = query_map(q);
+    let urgent = params
         .get("urgent")
         .map(|v| v == "true" || v == "1")
         .unwrap_or(false);
-    let accepted = st.playback.warm(&id, urgent).await;
+    let accepted = if params.get("metadata").is_some_and(|v| v == "1") {
+        st.playback.preload(&id, urgent, true)
+    } else {
+        st.playback.warm(&id, urgent).await
+    };
     Json(json!({"accepted": accepted})).into_response()
 }
 

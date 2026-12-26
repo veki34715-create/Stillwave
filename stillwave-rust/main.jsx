@@ -79,7 +79,7 @@ const get = async (path, signal) => {
 };
 
 const hints = new Map();
-async function warm(t, buffer = false, urgent = false) {
+async function warm(t, buffer = false, urgent = false, metadata = false) {
   if (!t?.id || t.local) return true;
   if (!buffer && hints.get(t.id) > Date.now()) return true;
   try {
@@ -87,7 +87,7 @@ async function warm(t, buffer = false, urgent = false) {
       "/api/" +
         (buffer ? "next/" : "warm/") +
         t.id +
-        (urgent ? "?urgent=true" : ""),
+        (urgent ? "?urgent=true" : metadata ? "?metadata=1" : ""),
       { priority: urgent ? "high" : "low" },
     );
     if (!res.ok) return false;
@@ -107,7 +107,7 @@ function anticipate(t) {
   return {
     onMouseEnter: () => {
       clearTimeout(intent);
-      intent = setTimeout(() => warm(t, false, true), 65);
+      intent = setTimeout(() => warm(t, false, true), 300);
     },
     onMouseLeave: () => clearTimeout(intent),
     onFocus: () => warm(t, false, true),
@@ -270,6 +270,16 @@ function PlayerClock({ clock, children }) {
   return children(time);
 }
 
+function LoadingStatus({ stage }) {
+  const [seconds, elapsed] = state(0);
+  effect(() => {
+    const start = Date.now();
+    const id = setInterval(() => elapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <small>{stage}… {seconds}s</small>;
+}
+
 function App({ user }) {
   const { field, status, copyGuest } = useLibrary(user);
   const [importing, importOpen] = state(false),
@@ -323,6 +333,8 @@ function App({ user }) {
     [idx, index] = state(restored?.index || 0),
     [playing, play] = state(false),
     [busy, loading] = state(false),
+    [stage, setStage] = state("Connecting"),
+    pendingPlay = ref(null),
     [failedTrack, setFailedTrack] = state(null),
     clock = ref(null),
     [duration, length] = state(0),
@@ -536,7 +548,12 @@ function App({ user }) {
     const n = typeof value === "function" ? value(audio.current.volume) : value;
     if (!partyRequest("volume", n)) setVolume(n);
   }
+  function cancelPreparation() {
+    pendingPlay.current?.controller.abort();
+    pendingPlay.current = null;
+  }
   function resetPlayback() {
+    cancelPreparation();
     serial.current++;
     jump.current = null;
     const a = audio.current;
@@ -801,6 +818,16 @@ function App({ user }) {
     const next = queue[idx + 1] || (repeat ? queue[0] : null);
     if (!has(offline.tracks, next)) warm(next, true);
   }, [playing, idx, queue, shuffle, repeat]);
+  // Resolve only the likely first choice. No audio is requested by this hint.
+  const candidate = data?.songs?.[0] || track;
+  effect(() => {
+    if (!candidate || candidate.local || busy || playing || failedTrack ||
+        has(offline.tracks, candidate) || partyControl.current) return;
+    const id = setTimeout(() => warm(candidate, false, false, true), 450);
+    return () => clearTimeout(id);
+  }, [candidate?.id, busy, playing, failedTrack]);
+  effect(() => () => cancelPreparation(), []);
+
   // The initial play promise has its own deadline. Once it resolves, a
   // stalled media element can stay in "waiting" without rejecting anything.
   effect(() => {
@@ -845,10 +872,15 @@ function App({ user }) {
       if (q[n]?.local) return toast("Leave the party to play local tracks");
       if (partyRequest("track", q[n])) return;
     }
-    if (!q.length) {
+    if (!q[n]) {
       toast("No available songs");
       return;
     }
+    if (!retry && !following && pendingPlay.current?.id === q[n]?.id) return;
+    cancelPreparation();
+    const controller = new AbortController();
+    pendingPlay.current = { id: q[n].id, controller };
+    setStage(has(offline.tracks, q[n]) ? "Opening file" : "Connecting");
     retried.current = retry;
     if (!retry) setStopAfter(false);
     rememberQueue(null);
@@ -877,6 +909,7 @@ function App({ user }) {
     let failure;
     const deadline = setTimeout(() => {
       if (seq !== serial.current) return;
+      cancelPreparation();
       serial.current++;
       a.pause();
       a.removeAttribute("src");
@@ -902,12 +935,13 @@ function App({ user }) {
         if (t.local) throw Error();
         a.removeAttribute("src");
         a.load();
-        const result = await get("prepare/" + encodeURIComponent(t.id));
+        const result = await get("prepare/" + encodeURIComponent(t.id), controller.signal);
         if (seq !== serial.current) return;
         failure = result.failure;
         if (failure) throw Error(failure);
         a.src = "/api/audio/" + t.id;
       }
+      setStage("Starting playback");
       // A guest may still be buffering when the leader pauses or changes tracks.
       if (following) {
         const current = following();
@@ -949,6 +983,7 @@ function App({ user }) {
       }
     } finally {
       clearTimeout(deadline);
+      if (pendingPlay.current?.controller === controller) pendingPlay.current = null;
       if (seq === serial.current) loading(false);
     }
   }
@@ -957,6 +992,7 @@ function App({ user }) {
     const a = audio.current;
     if (busy) {
       jump.current = null;
+      cancelPreparation();
       serial.current++;
       a.pause();
       a.removeAttribute("src");
@@ -1111,7 +1147,7 @@ function App({ user }) {
       const current = type === "song" && track?.id === t.id && queue.length > 0;
       const open = () =>
         current
-          ? toggle()
+          ? busy ? undefined : toggle()
           : type === "song"
             ? start(arr, i)
             : type === "artist"
@@ -1351,6 +1387,8 @@ function App({ user }) {
                 <button
                   className="primary"
                   onClick={async () => {
+                    cancelPreparation();
+                    setStage("Loading artist");
                     const token = ++serial.current;
                     try {
                       loading(true);
@@ -1880,7 +1918,7 @@ function App({ user }) {
                     {track.name}
                   </button>
                   {busy ? (
-                    <small>Preparing audio…</small>
+                    <LoadingStatus key={track.id} stage={stage} />
                   ) : failedTrack === track.id && !track.local ? (
                     <small className="trackRecovery">
                       <button

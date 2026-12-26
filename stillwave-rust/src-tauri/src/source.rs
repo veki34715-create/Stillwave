@@ -90,7 +90,7 @@ pub async fn resolve_video(id: &str) -> Result<Resolved, String> {
         "-f",
         "ba[ext=webm][protocol=https]/ba[ext=m4a][protocol=https]",
     ];
-    let v = run_json(&url, &args, Duration::from_secs(14)).await?;
+    let v = run_json(&url, &args, Duration::from_secs(23)).await?;
     let direct = v.get("url").and_then(|u| u.as_str()).ok_or_else(|| "No audio".to_string())?;
     let filesize = v
         .get("filesize")
