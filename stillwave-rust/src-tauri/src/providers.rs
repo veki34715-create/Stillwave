@@ -27,13 +27,17 @@ pub fn http() -> &'static reqwest::Client {
 }
 
 async fn get_json(url: &str, params: &[(&str, String)]) -> Result<Value, String> {
-    let r = http().get(url).query(params).send().await.map_err(|e| e.to_string())?;
+    let mut r = http().get(url).query(params).send().await.map_err(|e| e.to_string())?;
     if !r.status().is_success() {
         return Err(format!("status {}", r.status()));
     }
-    let bytes = r.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() > 2_000_000 {
-        return Err("Oversized response".to_string());
+    const LIMIT: usize = 2_000_000;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
+        if chunk.len() > LIMIT - bytes.len() {
+            return Err("Oversized response".to_string());
+        }
+        bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }

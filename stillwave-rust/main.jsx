@@ -262,6 +262,14 @@ function Rail({ title, children }) {
     </section>
   );
 }
+// Keep playback ticks local so browsing, lyrics and library trees stay mounted
+// without rerendering on each media timeupdate.
+function PlayerClock({ clock, children }) {
+  const [time, setTime] = state(0);
+  React.useImperativeHandle(clock, () => setTime, []);
+  return children(time);
+}
+
 function App({ user }) {
   const { field, status, copyGuest } = useLibrary(user);
   const [importing, importOpen] = state(false),
@@ -315,7 +323,7 @@ function App({ user }) {
     [idx, index] = state(restored?.index || 0),
     [playing, play] = state(false),
     [busy, loading] = state(false),
-    [time, tick] = state(0),
+    clock = ref(null),
     [duration, length] = state(0),
     [shuffle, mix] = state(false),
     [repeat, loop] = state(0);
@@ -408,18 +416,30 @@ function App({ user }) {
   const score = useScore(track, duration, panel === "Lyrics");
   useSound(audio, prefs);
   effect(() => {
-    window.desktop?.updateIsland?.({
+    const send = () => window.desktop?.updateIsland?.({
       enabled: island,
       title: track?.name,
       artist: track?.artists?.map((a) => a.name).join(", "),
       img: track?.img,
       playing,
       busy,
-      time,
+      time: audio.current?.currentTime || 0,
       duration,
       vol,
     });
-  }, [island, track, playing, busy, time, duration, vol]);
+    send();
+    // The floating controls only exist while minimized.
+    const refresh = () => {
+      if (island && document.hidden) send();
+    };
+    const player = audio.current;
+    player.addEventListener("timeupdate", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      player.removeEventListener("timeupdate", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [island, track, playing, busy, duration, vol]);
   effect(
     () =>
       window.desktop?.onIsland?.((action, value) => {
@@ -808,7 +828,7 @@ function App({ user }) {
       URL.revokeObjectURL(objectURL.current);
       objectURL.current = null;
     }
-    tick(0);
+    clock.current?.(0);
     length(0);
     loading(true);
 
@@ -883,7 +903,7 @@ function App({ user }) {
   function seek(n) {
     if (duration) {
       audio.current.currentTime = +n;
-      tick(+n);
+      clock.current?.(+n);
     }
   }
   effect(() => {
@@ -916,7 +936,7 @@ function App({ user }) {
         const d = e.key === "ArrowRight" ? 1 : -1;
         e.shiftKey
           ? skip(d)
-          : seek(Math.min(duration, Math.max(0, time + d * 5)));
+          : seek(Math.min(duration, Math.max(0, audio.current.currentTime + d * 5)));
       }
       if (e.key.toLowerCase() === (prefs.keys || "lqm")[0])
         show(panel === "Lyrics" ? "" : "Lyrics");
@@ -1743,99 +1763,103 @@ function App({ user }) {
         </Recovery>
       </main>
       {track && (
-        <footer>
-          <div className="now">
-            <button onClick={() => show("Now playing")}>
-              <Cover item={track} />
-            </button>
-            <div className="info">
-              <button className="title" onClick={() => show("Now playing")}>
-                {track.name}
-              </button>
-              {busy ? <small>Preparing audio…</small> : names(track)}
-            </div>
-            {heart(track)}
-            {more(track)}
-          </div>
-          <div className="transport">
-            <div className="controls">
-              <B
-                label="Shuffle"
-                i={Shuffle}
-                active={shuffle}
-                onClick={() => mix(!shuffle)}
-              />
-              <B
-                label="Previous"
-                i={SkipBack}
-                onClick={() => (time > 4 ? seek(0) : skip(-1))}
-              />
-              <B
-                label={
-                  busy ? "Cancel loading" : playing ? "Pause" : "Play song"
-                }
-                className="toggle"
-                i={busy ? LoaderCircle : playing ? Pause : Play}
-                onClick={toggle}
-              />
-              <B label="Next" i={SkipForward} onClick={() => skip(1)} />
-              <B
-                label="Repeat"
-                active={!!repeat}
-                i={repeat === 2 ? Repeat1 : Repeat}
-                onClick={() => loop((repeat + 1) % 3)}
-              />
-            </div>
-            <div className="bar">
-              {fmt(time)}
-              <input
-                type="range"
-                aria-label="Seek"
-                value={time}
-                max={duration || 1}
-                step=".01"
-                onChange={(e) => seek(e.target.value)}
-                style={{ "--pct": (time / (duration || 1)) * 100 + "%" }}
-              />
-              {duration ? fmt(duration) : track.duration || "0:00"}
-            </div>
-          </div>
-          <div className="tools">
-            <B
-              label="Bookmark position"
-              className="bookmark"
-              i={
-                moments.some(
-                  (x) => x.track.id === track.id && Math.abs(x.at - time) < 1,
-                )
-                  ? BookmarkCheck
-                  : Bookmark
-              }
-              disabled={!duration}
-              onClick={saveMoment}
-            />
-            {drawer("Lyrics", MicVocal)}
-            {drawer("Queue", ListMusic)}
-            <B
-              i={vol ? Volume2 : VolumeX}
-              label="Mute"
-              onClick={() => volume(vol ? 0 : 0.72)}
-            />
-            <input
-              aria-label="Volume"
-              type="range"
-              step=".01"
-              max="1"
-              value={vol}
-              onChange={(e) => volume(+e.target.value)}
-              style={{ "--pct": vol * 100 + "%" }}
-            />
-            {drawer(
-              "Now playing",
-              panel === "Now playing" ? Minimize2 : Maximize2,
-            )}
-          </div>
-        </footer>
+        <PlayerClock clock={clock}>
+          {(time) => (
+            <footer>
+              <div className="now">
+                <button onClick={() => show("Now playing")}>
+                  <Cover item={track} />
+                </button>
+                <div className="info">
+                  <button className="title" onClick={() => show("Now playing")}>
+                    {track.name}
+                  </button>
+                  {busy ? <small>Preparing audio…</small> : names(track)}
+                </div>
+                {heart(track)}
+                {more(track)}
+              </div>
+              <div className="transport">
+                <div className="controls">
+                  <B
+                    label="Shuffle"
+                    i={Shuffle}
+                    active={shuffle}
+                    onClick={() => mix(!shuffle)}
+                  />
+                  <B
+                    label="Previous"
+                    i={SkipBack}
+                    onClick={() => (time > 4 ? seek(0) : skip(-1))}
+                  />
+                  <B
+                    label={
+                      busy ? "Cancel loading" : playing ? "Pause" : "Play song"
+                    }
+                    className="toggle"
+                    i={busy ? LoaderCircle : playing ? Pause : Play}
+                    onClick={toggle}
+                  />
+                  <B label="Next" i={SkipForward} onClick={() => skip(1)} />
+                  <B
+                    label="Repeat"
+                    active={!!repeat}
+                    i={repeat === 2 ? Repeat1 : Repeat}
+                    onClick={() => loop((repeat + 1) % 3)}
+                  />
+                </div>
+                <div className="bar">
+                  {fmt(time)}
+                  <input
+                    type="range"
+                    aria-label="Seek"
+                    value={time}
+                    max={duration || 1}
+                    step=".01"
+                    onChange={(e) => seek(e.target.value)}
+                    style={{ "--pct": (time / (duration || 1)) * 100 + "%" }}
+                  />
+                  {duration ? fmt(duration) : track.duration || "0:00"}
+                </div>
+              </div>
+              <div className="tools">
+                <B
+                  label="Bookmark position"
+                  className="bookmark"
+                  i={
+                    moments.some(
+                      (x) => x.track.id === track.id && Math.abs(x.at - time) < 1,
+                    )
+                      ? BookmarkCheck
+                      : Bookmark
+                  }
+                  disabled={!duration}
+                  onClick={saveMoment}
+                />
+                {drawer("Lyrics", MicVocal)}
+                {drawer("Queue", ListMusic)}
+                <B
+                  i={vol ? Volume2 : VolumeX}
+                  label="Mute"
+                  onClick={() => volume(vol ? 0 : 0.72)}
+                />
+                <input
+                  aria-label="Volume"
+                  type="range"
+                  step=".01"
+                  max="1"
+                  value={vol}
+                  onChange={(e) => volume(+e.target.value)}
+                  style={{ "--pct": vol * 100 + "%" }}
+                />
+                {drawer(
+                  "Now playing",
+                  panel === "Now playing" ? Minimize2 : Maximize2,
+                )}
+              </div>
+            </footer>
+          )}
+        </PlayerClock>
       )}
       {importing && (
         <ImportList
@@ -1868,7 +1892,7 @@ function App({ user }) {
             jump.current = null;
           }
         }}
-        onTimeUpdate={(e) => tick(e.target.currentTime)}
+        onTimeUpdate={(e) => clock.current?.(e.target.currentTime)}
         onDurationChange={(e) => {
           if (Number.isFinite(e.target.duration)) length(e.target.duration);
         }}

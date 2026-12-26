@@ -167,7 +167,7 @@ fn place_island(app: &AppHandle) {
 /// WebView2 flags shared by every Stillwave window: the wry defaults plus a
 /// capped JS heap so the renderer collects garbage early instead of growing,
 /// and no Chromium background services (updates, telemetry) while idle.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --js-flags=--max-old-space-size=192";
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --disable-background-networking --js-flags=--max-old-space-size=192";
 
 fn island_wanted(app: &AppHandle) -> Option<Value> {
     let shell = app.state::<Shell>();

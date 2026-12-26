@@ -196,7 +196,7 @@ pub fn fmt_duration(v: &Value) -> String {
 
 fn shape_song(
     s: &Value,
-    parent_artists: Option<&Vec<Value>>,
+    parent_artists: Option<&[Value]>,
     parent_album: Option<&Value>,
     parent_img: Option<&str>,
 ) -> Option<Value> {
@@ -211,8 +211,8 @@ fn shape_song(
         .get("artists")
         .and_then(|a| a.as_array())
         .filter(|a| !a.is_empty())
-        .cloned()
-        .or_else(|| parent_artists.cloned())
+        .map(Vec::as_slice)
+        .or(parent_artists)
         .unwrap_or_default();
     let img_raw = s
         .get("img")
@@ -223,9 +223,8 @@ fn shape_song(
     let album = s
         .get("album")
         .filter(|a| !a.is_null())
-        .cloned()
-        .or_else(|| parent_album.cloned())
-        .unwrap_or(Value::Null);
+        .or(parent_album)
+        .unwrap_or(&Value::Null);
     Some(json!({
         "id": id,
         "name": s.get("name").and_then(|v| v.as_str()).unwrap_or(""),
@@ -378,9 +377,9 @@ async fn catalog(kind: &str, id: &str) -> Result<Value, String> {
     let name = d["name"].as_str().unwrap_or("").to_string();
     if kind == "album" {
         let album_ref = json!({"id": id, "name": name});
-        let artists: Vec<Value> = d["artists"].as_array().cloned().unwrap_or_default();
-        let parent_artists = if artists.is_empty() { None } else { Some(&artists) };
-        let src = d["tracks"].as_array().cloned().unwrap_or_default();
+        let artists = d["artists"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let parent_artists = if artists.is_empty() { None } else { Some(artists) };
+        let src = d["tracks"].as_array().map(Vec::as_slice).unwrap_or_default();
         let songs: Vec<Value> = src
             .iter()
             .filter_map(|s| shape_song(s, parent_artists, Some(&album_ref), d["img"].as_str()))
@@ -395,13 +394,13 @@ async fn catalog(kind: &str, id: &str) -> Result<Value, String> {
         }))
     } else {
         let parent = vec![json!({"id": id, "name": name})];
-        let src = d["songs"].as_array().cloned().unwrap_or_default();
+        let src = d["songs"].as_array().map(Vec::as_slice).unwrap_or_default();
         let songs: Vec<Value> = src
             .iter()
             .filter_map(|s| shape_song(s, Some(&parent), None, None))
             .collect();
-        let albums: Vec<Value> = d["albums"].as_array().cloned().unwrap_or_default().iter().map(shape_album).collect();
-        let related: Vec<Value> = d["artists"].as_array().cloned().unwrap_or_default().iter().map(shape_artist).collect();
+        let albums: Vec<Value> = d["albums"].as_array().map(Vec::as_slice).unwrap_or_default().iter().map(shape_album).collect();
+        let related: Vec<Value> = d["artists"].as_array().map(Vec::as_slice).unwrap_or_default().iter().map(shape_artist).collect();
         let sub_raw = d["sub"].as_str().unwrap_or("");
         let sub_l = sub_raw.to_lowercase();
         let sub = if sub_l.contains("monthly audience") {
@@ -571,10 +570,48 @@ async fn provider_api(
 
 // ---------------------------------------------------------------- score
 
+fn index_record(index: &mut HashMap<String, String>, row: &[u8]) {
+    let Ok(item) = serde_json::from_slice::<Value>(row) else { return };
+    let Some(file) = item["rawLyricFile"].as_str().filter(|f| TTML_RE.is_match(f)) else { return };
+    let meta = &item["metadata"];
+    let Some(titles) = meta["musicName"].as_array() else { return };
+    let Some(artists) = meta["artists"].as_array() else { return };
+    for title in titles.iter().filter_map(Value::as_str) {
+        let title = canonical(title);
+        for artist in artists.iter().filter_map(Value::as_str) {
+            index.insert(format!("{title}:{}", canonical(artist)), file.to_owned());
+        }
+    }
+}
+
+// Preserve partial UTF-8 sequences across network chunks and parse one row at a time.
+fn index_chunk(index: &mut HashMap<String, String>, tail: &mut Vec<u8>, chunk: &[u8]) {
+    for part in chunk.split_inclusive(|&b| b == b'\n') {
+        tail.extend_from_slice(part);
+        if part.ends_with(b"\n") {
+            index_record(index, tail);
+            tail.clear();
+        }
+    }
+}
+
+#[test]
+fn split_catalog_records() {
+    let mut index = HashMap::new();
+    let mut tail = Vec::new();
+    let record = r#"{"rawLyricFile":"one.ttml","metadata":{"musicName":["Café"],"artists":["A","B"]}}"#;
+    for byte in format!("bad row\n{record}\r\n{record}").as_bytes().chunks(1) {
+        index_chunk(&mut index, &mut tail, byte);
+    }
+    assert_eq!(tail, record.as_bytes());
+    assert_eq!(index.len(), 2);
+    assert_eq!(index[&format!("{}:{}", canonical("Café"), canonical("A"))], "one.ttml");
+}
+
 async fn songbook(st: &Shared) -> Option<HashMap<String, String>> {
     let res: Result<HashMap<String, String>, String> =
         memo::memo_json(&st.cache, "songbook", memo::TTL, || async {
-            let r = providers::http()
+            let mut r = providers::http()
                 .get(format!("{AMLL}metadata/raw-lyrics-index.jsonl"))
                 .timeout(Duration::from_secs(10))
                 .send()
@@ -583,27 +620,13 @@ async fn songbook(st: &Shared) -> Option<HashMap<String, String>> {
             if !r.status().is_success() {
                 return Err(format!("songbook {}", r.status()));
             }
-            let bytes = r.bytes().await.map_err(|e| e.to_string())?;
             let mut index = HashMap::new();
-            for row in bytes.split(|b| *b == b'\n') {
-                if row.iter().all(|b| b.is_ascii_whitespace()) {
-                    continue;
-                }
-                let Ok(item) = serde_json::from_slice::<Value>(row) else { continue };
-                let Some(filename) = item.get("rawLyricFile").and_then(|f| f.as_str()) else { continue };
-                if !TTML_RE.is_match(filename) {
-                    continue;
-                }
-                let meta = item.get("metadata").cloned().unwrap_or(Value::Null);
-                let titles = meta.get("musicName").and_then(|t| t.as_array()).cloned().unwrap_or_default();
-                let artists = meta.get("artists").and_then(|t| t.as_array()).cloned().unwrap_or_default();
-                for t in &titles {
-                    let Some(t) = t.as_str() else { continue };
-                    for a in &artists {
-                        let Some(a) = a.as_str() else { continue };
-                        index.insert(format!("{}:{}", canonical(t), canonical(a)), filename.to_string());
-                    }
-                }
+            let mut tail = Vec::new();
+            while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
+                index_chunk(&mut index, &mut tail, &chunk);
+            }
+            if !tail.is_empty() {
+                index_record(&mut index, &tail);
             }
             Ok(index)
         })
@@ -616,7 +639,8 @@ async fn score_ttml(st: &Shared, title: &str, artist: &str) -> Option<String> {
     let res: Result<Option<String>, String> = memo::memo_json(&st.cache, &key, memo::TTL, || async {
         let Some(book) = songbook(st).await else { return Ok(None) };
         let lookup = format!("{}:{}", canonical(title), canonical(artist));
-        let Some(filename) = book.get(&lookup) else { return Ok(None) };
+        let Some(filename) = book.get(&lookup).cloned() else { return Ok(None) };
+        drop(book);
         let r = providers::http()
             .get(format!("{AMLL}raw-lyrics/{filename}"))
             .timeout(Duration::from_secs(8))

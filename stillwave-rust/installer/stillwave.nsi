@@ -4,22 +4,22 @@ Unicode true
 
 !define APPNAME "Stillwave"
 !define COMPANY "Stillwave"
-!define VERSION "2.0.0"
+!define VERSION "3.0.0"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillwave"
 
 Name "${APPNAME} ${VERSION}"
-OutFile "..\release\Stillwave_2.0.0_x64-setup.exe"
+OutFile "..\release\Stillwave_3.0.0_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Stillwave"
 InstallDirRegKey HKCU "Software\Stillwave" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-VIProductVersion "2.0.0.0"
+VIProductVersion "3.0.0.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${COMPANY}"
 VIAddVersionKey "FileDescription" "Stillwave desktop music player installer"
-VIAddVersionKey "FileVersion" "2.0.0.0"
-VIAddVersionKey "ProductVersion" "2.0.0"
+VIAddVersionKey "FileVersion" "3.0.0.0"
+VIAddVersionKey "ProductVersion" "3.0.0"
 VIAddVersionKey "LegalCopyright" "MIT License"
 
 !define MUI_ICON "..\src-tauri\icons\icon.ico"

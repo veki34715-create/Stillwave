@@ -188,11 +188,11 @@ pub fn apple(html: &str) -> Result<Imported, String> {
     let mut tracks = Vec::new();
     if let Some(caps) = RE.captures(html) {
         if let Ok(v) = serde_json::from_str::<Value>(&caps[1]) {
-            for d in v.as_array().cloned().unwrap_or_default() {
-                let data = d.get("data").cloned().unwrap_or(Value::Null);
-                let items = data.as_array().cloned().unwrap_or_default();
+            for d in v.as_array().map(Vec::as_slice).unwrap_or_default() {
+                let data = d.get("data").unwrap_or(&Value::Null);
+                let items = data.as_array().map(Vec::as_slice).unwrap_or_default();
                 for item in items {
-                    let section = item.get("section").cloned().unwrap_or(Value::Null);
+                    let section = item.get("section").unwrap_or(&Value::Null);
                     if name.is_empty() {
                         if let Some(t) = section
                             .get("title")

@@ -1,54 +1,29 @@
-# Stillwave 2.0.0 — Rust + Tauri 2 release notes
+# Stillwave 3.0.0 for Windows x64
 
-## Highlights
+Download **Stillwave_3.0.0_x64-setup.exe** for a per-user installation or extract **Stillwave_3.0.0_x64-portable.zip** and run Stillwave.exe. Quit earlier versions first. Microsoft Edge WebView2 is required. The binaries are unsigned.
 
-- Lower memory and CPU use with the same features:
-  - The mini player (island) window is created only while the main window is
-    minimized and is closed on restore, so its WebView2 process no longer runs
-    in the background.
-  - The app's web view runs with a capped JavaScript heap (192 MB) and without
-    Chromium background services, so it collects memory early instead of
-    growing and stays quiet while idle.
-  - Track prefetching runs one track at a time instead of three, and the two
-    fixed startup prefetches plus the home-page featured-artist prefetch were
-    removed; audio resolution now happens only for songs you are viewing or
-    about to play.
-  - Audio streaming reuses one open file handle instead of reopening the file
-    for every 128 KiB chunk.
-  - Lyric word-fill repaints are capped at about 30 fps instead of every display
-    frame, and the A–B loop check runs 20 times a second instead of 60.
-  - Friends room polling and cloud library sync pause while the window is
-    hidden and catch up as soon as it is visible again.
-- Version 2.0.0 of the Rust + Tauri 2 desktop app: main window, floating player
-  island, tray, native menu with F11/Ctrl+Q, single-instance focus, window state
-  persistence, legacy state and cache migration, graceful quit.
-- Local HTTP service in Rust (axum) with the same route surface and per-launch
-  `x-stillwave` key; progressive audio cache, byte-range streaming, prefetch,
-  cancellation, offline copies and playlist import.
-- YouTube Music catalog, lyric providers, playlist imports, disk memoisation
-  and Discord presence are Rust modules.
-- Installer (`Stillwave_2.0.0_x64-setup.exe`), portable ZIP and SHA-256
-  manifest in `release/`.
+## Changes
 
-## What stays the same
+- The Rust and Tauri application is now the sole Windows build. The previous Electron and Python implementation remains accessible at tag v2.0.
+- Playback progress updates the footer independently of the rest of the interface. The floating player receives continuous time updates while the main window is hidden.
+- Rust borrows catalog and playlist metadata directly from parsed responses. The lyric index is processed one record at a time, and disk cache writes use buffered serialization with separate temporary files.
+- Audio streaming avoids allocating new paths per chunk. The build skips unused static and dynamic library outputs.
 
-- Visual design, layout, CSS, themes, icons, fonts and React components are
-  unchanged.
-- All features remain: home, search, artists, albums, playlists, radio,
-  library, liked songs, recently played, offline copies, lyrics with
-  providers, Studio equalizer, Friends rooms, cloud account sync, imports,
-  mini player, tray and menu shortcuts.
-- Cloud accounts, Friends rooms, library and player behaviour use the same
-  frontend code.
-- `yt-dlp.exe` is bundled beside the app as the audio source resolver and
-  downloader (Unlicense); see `installer/THIRD-PARTY-NOTICES.txt`.
+## Compatibility and checks
 
-## Known limitations
+The WebView2 profile identifier, CSS, player controls and cloud schema are retained. The interface still runs React and the package includes yt-dlp. Local acoustic alignment still lacks an ONNX runtime. Lyric timing depends on the selected source. Online availability varies by provider.
 
-- Word-level acoustic alignment has no ONNX model runtime linked; lines stay
-  on line-level timing and the UI shows the alignment reason instead.
-- Electron browser-profile data (local library, playlists stored only on the
-  device, offline copies, sign-in session) is not exported/imported; sign in
-  again or re-add local items. See `MIGRATION-ROLLBACK.md`.
-- Builds are unsigned; Windows SmartScreen may warn on first run.
-- Auto-update is not built in; Help → Check for Updates opens the releases page.
+47 Rust unit tests, 4 HTTP integration tests and 4 JavaScript tests passed. Windows checks covered local WAV import, playback, seeking, pause and live catalog search. The installer payload was checked against the portable binaries. The installation flow, every external provider, live account synchronization and Discord were not fully tested.
+
+## Windows playback measurements
+
+Two short runs per version, each with a fresh profile, the same silent 90-second local WAV, WebView2 debugging enabled and the On this device view open. Each sample covers 10 seconds. CPU is summed process time as a percentage of one logical core for processes present at both endpoints. Memory is total process-tree private bytes at the end of each interval, including WebView2. Background activity and startup work varied.
+
+| Version | Playback CPU | Playback MiB | Paused CPU | Paused MiB |
+| --- | --- | --- | --- | --- |
+| 2.0 run 1 | 7.50% | 290.1 | 0.47% | 305.0 |
+| 3.0 run 1 | 3.12% | 383.9 | 1.09% | 337.0 |
+| 3.0 run 2 | 2.50% | 270.4 | 0.47% | 290.8 |
+| 2.0 run 2 | 5.00% | 286.9 | 0.62% | 319.5 |
+
+Playback CPU was lower in both trials. Memory and paused CPU varied. These measurements do not establish lower overall RAM, battery consumption or a ranking against other players.

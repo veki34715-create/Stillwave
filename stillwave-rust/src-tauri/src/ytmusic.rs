@@ -3,8 +3,6 @@
 
 use crate::imports::Imported;
 use crate::providers::TrackInfo;
-use once_cell::sync::Lazy;
-use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -55,8 +53,8 @@ fn text_of(v: &Value) -> String {
     String::new()
 }
 
-fn runs(v: &Value) -> Vec<&Value> {
-    v.get("runs").and_then(|r| r.as_array()).map(|a| a.iter().collect()).unwrap_or_default()
+fn runs(v: &Value) -> &[Value] {
+    v.get("runs").and_then(|r| r.as_array()).map(Vec::as_slice).unwrap_or_default()
 }
 
 fn thumb(v: &Value) -> Option<String> {
@@ -103,12 +101,12 @@ fn watch_id(v: &Value) -> Option<String> {
 /// Text node of a `flexColumns`/`fixedColumns` entry. Current responses wrap it
 /// in `musicResponsiveListItemFlexColumnRenderer` / `...FixedColumnRenderer`;
 /// older ones put `text` directly on the entry.
-fn column_text(col: &Value) -> Value {
+fn column_text(col: &Value) -> &Value {
     let inner = col
         .get("musicResponsiveListItemFlexColumnRenderer")
         .or_else(|| col.get("musicResponsiveListItemFixedColumnRenderer"))
         .unwrap_or(col);
-    inner.get("text").cloned().unwrap_or(Value::Null)
+    inner.get("text").unwrap_or(&Value::Null)
 }
 
 fn is_time_token(t: &str) -> bool {
@@ -163,12 +161,12 @@ fn parse_artists(col: &Value) -> Vec<Value> {
 
 /// Normalize a song entry into the API song shape.
 fn song_from_renderer(r: &Value) -> Option<Value> {
-    let cols: Vec<Value> = r.get("flexColumns")?.as_array()?.iter().map(column_text).collect();
+    let cols: Vec<&Value> = r.get("flexColumns")?.as_array()?.iter().map(column_text).collect();
     let name = text_of(cols.first()?);
     if name.is_empty() {
         return None;
     }
-    let artists = cols.get(1).map(parse_artists).unwrap_or_default();
+    let artists = cols.get(1).copied().map(parse_artists).unwrap_or_default();
     // The album sits in an `MPREb...` run of the metadata columns. Older
     // responses had a dedicated album column; current ones append it to the
     // "Artists • Album • duration" column.
@@ -190,7 +188,7 @@ fn song_from_renderer(r: &Value) -> Option<Value> {
         .get("fixedColumns")
         .and_then(|f| f.as_array())
         .and_then(|f| f.first())
-        .map(|f| parse_duration(&text_of(&column_text(f))))
+        .map(|f| parse_duration(&text_of(column_text(f))))
         .unwrap_or(0.0);
     if duration <= 0.0 {
         duration = cols
@@ -245,9 +243,9 @@ fn row_browse_id(r: &Value) -> Option<String> {
 }
 
 fn artist_from_renderer(r: &Value) -> Option<Value> {
-    let cols: Vec<Value> = r.get("flexColumns")?.as_array()?.iter().map(column_text).collect();
+    let cols: Vec<&Value> = r.get("flexColumns")?.as_array()?.iter().map(column_text).collect();
     let name = text_of(cols.first()?);
-    let sub = cols.get(1).map(text_of).unwrap_or_default();
+    let sub = cols.get(1).copied().map(text_of).unwrap_or_default();
     let id = runs(cols.first()?)
         .into_iter()
         .find_map(browse_id)
@@ -263,9 +261,9 @@ fn artist_from_renderer(r: &Value) -> Option<Value> {
 }
 
 fn album_from_renderer(r: &Value) -> Option<Value> {
-    let cols: Vec<Value> = r.get("flexColumns")?.as_array()?.iter().map(column_text).collect();
+    let cols: Vec<&Value> = r.get("flexColumns")?.as_array()?.iter().map(column_text).collect();
     let name = text_of(cols.first()?);
-    let sub = cols.get(1).map(text_of).unwrap_or_default();
+    let sub = cols.get(1).copied().map(text_of).unwrap_or_default();
     let id = runs(cols.first()?)
         .into_iter()
         .find_map(browse_id)
@@ -280,14 +278,12 @@ fn album_from_renderer(r: &Value) -> Option<Value> {
     Some(json!({"id": id, "name": name, "img": img, "sub": sub}))
 }
 
-static RENDERER_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"x").unwrap());
-
 /// Recursively collect all `musicResponsiveListItemRenderer` values in order.
-fn collect_renderers(v: &Value, out: &mut Vec<Value>) {
+fn collect_renderers<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
     match v {
         Value::Object(map) => {
             if let Some(r) = map.get("musicResponsiveListItemRenderer") {
-                out.push(r.clone());
+                out.push(r);
             }
             for (k, child) in map {
                 if k == "musicResponsiveListItemRenderer" {
@@ -355,9 +351,9 @@ pub async fn search(q: &str, kind: &str) -> Result<Vec<Value>, String> {
     let mut renderers = Vec::new();
     collect_renderers(&v, &mut renderers);
     let items: Vec<Value> = match kind {
-        "songs" => renderers.iter().filter_map(song_from_renderer).collect(),
-        "artists" => renderers.iter().filter_map(artist_from_renderer).collect(),
-        "albums" => renderers.iter().filter_map(album_from_renderer).collect(),
+        "songs" => renderers.iter().copied().filter_map(song_from_renderer).collect(),
+        "artists" => renderers.iter().copied().filter_map(artist_from_renderer).collect(),
+        "albums" => renderers.iter().copied().filter_map(album_from_renderer).collect(),
         _ => vec![],
     };
     Ok(items)
@@ -580,7 +576,7 @@ pub async fn detail(kind: &str, id: &str) -> Result<Value, String> {
     let v = post("browse", json!({"browseId": id})).await?;
     let mut renderers = Vec::new();
     collect_renderers(&v, &mut renderers);
-    let songs: Vec<Value> = renderers.iter().filter_map(song_from_renderer).filter(|s| s["videoId"].is_string()).collect();
+    let songs: Vec<Value> = renderers.iter().copied().filter_map(song_from_renderer).filter(|s| s["videoId"].is_string()).collect();
     let title = find_header_title(&v).unwrap_or_default();
     let img = first_thumb_in(v.get("header").unwrap_or(&v));
     let list_header = find_key(&v, "musicDetailHeaderRenderer").or_else(|| find_key(&v, "musicResponsiveHeaderRenderer"));
@@ -670,6 +666,17 @@ pub async fn lyrics(id: &str) -> Result<Option<TrackInfo>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_rows_borrow_original_json() {
+        let data = json!([{"musicResponsiveListItemRenderer":{"flexColumns":[{"text":{"runs":[{"text":"Track"}]}}]}}]);
+        let mut rows = Vec::new();
+        collect_renderers(&data, &mut rows);
+        let row = &data[0]["musicResponsiveListItemRenderer"];
+        assert!(std::ptr::eq(rows[0], row));
+        let col = &row["flexColumns"][0];
+        assert!(std::ptr::eq(&runs(column_text(col))[0], &col["text"]["runs"][0]));
+    }
 
     #[test]
     fn duration_parsing() {

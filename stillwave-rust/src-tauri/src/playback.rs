@@ -259,20 +259,19 @@ impl Transfer {
                 None => CHUNK,
             };
             let seed = t.prefix.lock().unwrap().clone().unwrap_or_default();
-            let mut data = Bytes::new();
+            let mut data;
             if (pos as usize) < seed.len() {
                 let from = pos as usize;
                 let to = (from + want).min(seed.len());
                 data = seed.slice(from..to);
             } else {
                 let done = t.is_done();
-                let file = if done { t.path.clone() } else { t.part.clone() };
-                data = read_at_cached(&mut cached, &file, pos, want);
+                let file = if done { &t.path } else { &t.part };
+                data = read_at_cached(&mut cached, file, pos, want);
                 if data.is_empty() {
                     if done {
                         // File may have just been renamed from .part to final; retry once.
-                        let other = if file == t.path { t.part.clone() } else { t.path.clone() };
-                        data = read_at_cached(&mut cached, &other, pos, want);
+                        data = read_at_cached(&mut cached, &t.part, pos, want);
                         if data.is_empty() {
                             return None;
                         }
@@ -396,10 +395,6 @@ impl Playback {
         self.media(id)
             .map(|p| std::fs::metadata(p).map(|m| m.len() > 0).unwrap_or(false))
             .unwrap_or(false)
-    }
-
-    fn has_pending(&self, inner: &Inner, id: &str) -> bool {
-        inner.pending.contains_key(id)
     }
 
     fn prune_locked(inner: &mut Inner) {
