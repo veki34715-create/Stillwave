@@ -1,0 +1,26 @@
+{
+  "name": "stillwave-rust",
+  "version": "1.4.4",
+  "description": "Stillwave desktop music player — Rust + Tauri 2 port",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite build && tauri dev",
+    "build": "vite build",
+    "tauri": "tauri",
+    "test": "node --test test_score.js test_social.mjs"
+  },
+  "devDependencies": {
+    "@braccato/parsers": "^0.4.3",
+    "@electric-sql/pglite": "^0.6.4",
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@supabase/supabase-js": "^2.121.0",
+    "@tauri-apps/cli": "^2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.5"
+  }
+}

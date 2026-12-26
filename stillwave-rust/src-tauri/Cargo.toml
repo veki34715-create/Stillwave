@@ -1,0 +1,45 @@
+[package]
+name = "stillwave"
+version = "1.4.4"
+description = "Stillwave — desktop music player with synchronized lyrics (Rust + Tauri 2)"
+authors = ["Stillwave"]
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "stillwave_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "fs", "io-util", "process"] }
+axum = { version = "0.8", features = ["json"] }
+tower = { version = "0.5", features = ["util"] }
+http = "1"
+bytes = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+futures-util = "0.3"
+regex = "1"
+once_cell = "1"
+sha2 = "0.10"
+base64 = "0.22"
+url = "2"
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4"] }
+percent-encoding = "2"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 4
