@@ -231,8 +231,8 @@ impl Transfer {
         end: Option<u64>,
     ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static {
         let remaining = end.map(|e| e.saturating_sub(start).saturating_add(1));
-        let initial = (Arc::clone(self), start, remaining);
-        futures_util::stream::unfold(initial, |(t, pos, remaining)| async move {
+        let initial = (Arc::clone(self), start, remaining, None::<(PathBuf, std::fs::File)>);
+        futures_util::stream::unfold(initial, |(t, pos, remaining, mut cached)| async move {
             if let Some(0) = remaining {
                 return None;
             }
@@ -267,18 +267,18 @@ impl Transfer {
             } else {
                 let done = t.is_done();
                 let file = if done { t.path.clone() } else { t.part.clone() };
-                data = read_at(&file, pos, want);
+                data = read_at_cached(&mut cached, &file, pos, want);
                 if data.is_empty() {
                     if done {
                         // File may have just been renamed from .part to final; retry once.
                         let other = if file == t.path { t.part.clone() } else { t.path.clone() };
-                        data = read_at(&other, pos, want);
+                        data = read_at_cached(&mut cached, &other, pos, want);
                         if data.is_empty() {
                             return None;
                         }
                     } else {
                         tokio::time::sleep(Duration::from_millis(15)).await;
-                        return Some((Ok(Bytes::new()), (t, pos, remaining)));
+                        return Some((Ok(Bytes::new()), (t, pos, remaining, cached)));
                     }
                 }
             }
@@ -287,23 +287,20 @@ impl Transfer {
                 return None;
             }
             let next_remaining = remaining.map(|r| r - n);
-            Some((Ok(data), (t, pos + n, next_remaining)))
+            Some((Ok(data), (t, pos + n, next_remaining, cached)))
         })
     }
 }
 
-fn read_at(path: &Path, pos: u64, want: usize) -> Bytes {
+fn read_at_in(file: &mut std::fs::File, pos: u64, want: usize) -> Bytes {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = std::fs::File::open(path) else {
-        return Bytes::new();
-    };
-    if f.seek(SeekFrom::Start(pos)).is_err() {
+    if file.seek(SeekFrom::Start(pos)).is_err() {
         return Bytes::new();
     }
     let mut buf = vec![0u8; want];
     let mut filled = 0;
     while filled < want {
-        match f.read(&mut buf[filled..]) {
+        match file.read(&mut buf[filled..]) {
             Ok(0) => break,
             Ok(n) => filled += n,
             Err(_) => break,
@@ -311,6 +308,31 @@ fn read_at(path: &Path, pos: u64, want: usize) -> Bytes {
     }
     buf.truncate(filled);
     Bytes::from(buf)
+}
+
+/// Reads a chunk from an already-open file handle, reusing it across
+/// sequential chunk reads (switching to a new handle when the .part file is
+/// renamed).
+/// reads (switching to a new handle when the .part file is renamed).
+fn read_at_cached(
+    cache: &mut Option<(PathBuf, std::fs::File)>,
+    path: &Path,
+    pos: u64,
+    want: usize,
+) -> Bytes {
+    if cache.as_ref().is_some_and(|(p, _)| p != path) {
+        *cache = None;
+    }
+    if cache.is_none() {
+        match std::fs::File::open(path) {
+            Ok(f) => *cache = Some((path.to_path_buf(), f)),
+            Err(_) => return Bytes::new(),
+        }
+    }
+    match cache.as_mut() {
+        Some((_, f)) => read_at_in(f, pos, want),
+        None => Bytes::new(),
+    }
 }
 
 pub struct Playback {

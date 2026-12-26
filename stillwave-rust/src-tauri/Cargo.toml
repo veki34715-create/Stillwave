@@ -1,6 +1,6 @@
 [package]
 name = "stillwave"
-version = "1.4.4"
+version = "2.0.0"
 description = "Stillwave — desktop music player with synchronized lyrics (Rust + Tauri 2)"
 authors = ["Stillwave"]
 edition = "2021"

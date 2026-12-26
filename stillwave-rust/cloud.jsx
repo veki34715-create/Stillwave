@@ -119,7 +119,7 @@ export function useLibrary(user) {
     }
     signal.current = schedule;
     async function sync() {
-      if (closed || busy) return;
+      if (closed || busy || document.hidden) return;
       busy = true;
       try {
         const { data, error } = await table()
@@ -187,16 +187,21 @@ export function useLibrary(user) {
         busy = false;
       }
     }
+    const onVisible = () => {
+      if (!document.hidden) sync();
+    };
     sync();
     const interval = setInterval(sync, 20000);
     window.addEventListener("focus", sync);
     window.addEventListener("online", sync);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       closed = true;
       clearInterval(interval);
       clearTimeout(timer);
       window.removeEventListener("focus", sync);
       window.removeEventListener("online", sync);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [user?.id]);
   function copyGuest() {

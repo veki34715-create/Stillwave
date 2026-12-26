@@ -31,7 +31,9 @@ export function Social({
     let alive = true,
       working = false;
     async function poll() {
-      if (working) return;
+      // Nothing to refresh while the window is minimized/hidden; a poll runs
+      // as soon as it becomes visible again.
+      if (working || document.hidden) return;
       working = true;
       try {
         const r = await cloud.from("sw_rooms").select();
@@ -136,10 +138,15 @@ export function Social({
         working = false;
       }
     }
+    const onVisible = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     poll();
     const timer = setInterval(poll, guest ? 2000 : 5000);
     return () => {
       alive = false;
+      document.removeEventListener("visibilitychange", onVisible);
       clearInterval(timer);
     };
   }, [uid, visible, guest, query, host]);

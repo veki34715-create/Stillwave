@@ -525,13 +525,11 @@ function App({ user }) {
   effect(() => {
     if (!section?.to || !playing) return;
     const a = audio.current;
-    let frame;
     const watch = () => {
       if (a.currentTime >= section.to) a.currentTime = section.from;
-      frame = requestAnimationFrame(watch);
     };
-    watch();
-    return () => cancelAnimationFrame(frame);
+    const timer = setInterval(watch, 50);
+    return () => clearInterval(timer);
   }, [section, playing]);
   async function overlay(on) {
     await window.desktop.mini(on);
@@ -769,7 +767,8 @@ function App({ user }) {
       .slice(0, 6)
       .filter((t) => !t.local && !has(offline.tracks, t));
     async function run() {
-      const batch = queue.splice(0, 3);
+      // One prefetch at a time keeps only a single yt-dlp helper alive.
+      const batch = queue.splice(0, 1);
       const accepted = await Promise.all(batch.map((t) => warm(t)));
       if (!alive) return;
       queue.unshift(...batch.filter((_, i) => !accepted[i]));
@@ -788,17 +787,6 @@ function App({ user }) {
     if (!has(offline.tracks, next)) warm(next, true);
     warm(queue[idx + 2]);
   }, [playing, idx, queue, shuffle, repeat]);
-  effect(() => {
-    if (page !== "Home" || !featured?.id) return;
-    const handle = setTimeout(
-      () =>
-        get("detail/artist/" + featured.id)
-          .then((result) => warm(result.songs[0]))
-          .catch(() => {}),
-      3300,
-    );
-    return () => clearTimeout(handle);
-  }, [page, featured?.id]);
   async function start(q, n = 0, auto = false, from = 0) {
     if (!q.length) {
       toast("No available songs");

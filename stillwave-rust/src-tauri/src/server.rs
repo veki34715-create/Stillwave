@@ -803,30 +803,40 @@ async fn next_api(State(st): State<Shared>, AxPath(id): AxPath<String>) -> Respo
 fn file_stream(path: PathBuf, start: u64, len: u64) -> Body {
     let end = start + len;
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
-    let stream = futures_util::stream::unfold((path, start, end), |(path, pos, end)| async move {
-        if pos >= end {
-            return None;
-        }
-        let want = (end - pos).min(131_072) as usize;
-        let next = (path.clone(), pos, end);
-        let res: Result<Bytes, std::io::Error> = async {
-            let mut f = tokio::fs::File::open(&path).await?;
-            f.seek(std::io::SeekFrom::Start(pos)).await?;
-            let mut buf = vec![0u8; want];
-            let n = f.read(&mut buf).await?;
-            buf.truncate(n);
-            Ok(Bytes::from(buf))
-        }
-        .await;
-        match res {
-            Ok(b) if b.is_empty() => None,
-            Ok(b) => {
-                let got = b.len() as u64;
-                Some((Ok::<Bytes, std::io::Error>(b), (next.0, pos + got, end)))
+    // Open once and seek once, then keep reading sequentially from the same
+    // handle instead of reopening the file for every 128 KiB chunk.
+    let stream = futures_util::stream::unfold(
+        (path, start, end, None::<tokio::fs::File>),
+        |(path, pos, end, file)| async move {
+            if pos >= end {
+                return None;
             }
-            Err(e) => Some((Err(e), (next.0, end, end))),
-        }
-    });
+            let want = (end - pos).min(131_072) as usize;
+            let res: Result<(Bytes, tokio::fs::File), std::io::Error> = async {
+                let mut f = match file {
+                    Some(f) => f,
+                    None => {
+                        let mut f = tokio::fs::File::open(&path).await?;
+                        f.seek(std::io::SeekFrom::Start(pos)).await?;
+                        f
+                    }
+                };
+                let mut buf = vec![0u8; want];
+                let n = f.read(&mut buf).await?;
+                buf.truncate(n);
+                Ok((Bytes::from(buf), f))
+            }
+            .await;
+            match res {
+                Ok((b, _f)) if b.is_empty() => None,
+                Ok((b, f)) => {
+                    let got = b.len() as u64;
+                    Some((Ok::<Bytes, std::io::Error>(b), (path, pos + got, end, Some(f))))
+                }
+                Err(e) => Some((Err(e), (path, end, end, None))),
+            }
+        },
+    );
     Body::from_stream(stream)
 }
 

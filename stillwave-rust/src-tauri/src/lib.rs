@@ -164,26 +164,109 @@ fn place_island(app: &AppHandle) {
     shell.island_placed.store(true, Ordering::SeqCst);
 }
 
-fn sync_island(app: &AppHandle) {
+/// WebView2 flags shared by every Stillwave window: the wry defaults plus a
+/// capped JS heap so the renderer collects garbage early instead of growing,
+/// and no Chromium background services (updates, telemetry) while idle.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --js-flags=--max-old-space-size=192";
+
+fn island_wanted(app: &AppHandle) -> Option<Value> {
     let shell = app.state::<Shell>();
-    let Some(main) = app.get_webview_window("main") else { return };
-    let Some(island) = app.get_webview_window("island") else { return };
+    let main = app.get_webview_window("main")?;
     let minimized = main.is_minimized().unwrap_or(false);
-    let enabled = shell.island_enabled.load(Ordering::SeqCst);
-    if minimized && enabled && shell.island_payload.lock().unwrap().is_some() {
-        if let Some(payload) = shell.island_payload.lock().unwrap().clone() {
-            let _ = island.emit("island-render", payload);
-        }
-        if !island.is_visible().unwrap_or(false) {
-            place_island(app);
-            let _ = island.show();
-            shell.island_visible.store(true, Ordering::SeqCst);
-        }
-    } else if island.is_visible().unwrap_or(false) {
-        remember_island(app);
-        let _ = island.hide();
-        shell.island_visible.store(false, Ordering::SeqCst);
+    if !(minimized && shell.island_enabled.load(Ordering::SeqCst)) {
+        return None;
     }
+    let payload = shell.island_payload.lock().unwrap().clone();
+    payload
+}
+
+/// Build the island window on demand. It is only created while the main
+/// window is minimized, so its WebView2 process does not exist otherwise.
+fn build_island(app: &AppHandle, port: u16, key: &str, webview_data: Option<&PathBuf>) -> tauri::Result<()> {
+    let script = format!(
+        "window.__STILLWAVE_API = {{ port: {}, key: \"{}\" }};",
+        port, key
+    );
+    let handle = app.clone();
+    let mut builder = WebviewWindowBuilder::new(app, "island", WebviewUrl::App("island.html".into()))
+        .title("Stillwave Controls")
+        .inner_size(402.0, 76.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .additional_browser_args(BROWSER_ARGS)
+        .initialization_script(&script)
+        .on_page_load(move |_window, _payload| reveal_island(&handle));
+    if let Some(dir) = webview_data {
+        builder = builder.data_directory(dir.join("island"));
+    }
+    let island = builder.build()?;
+    let a = app.clone();
+    island.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+        }
+        WindowEvent::Moved(_) => remember_island(&a),
+        _ => {}
+    });
+    Ok(())
+}
+
+/// Runs once the island page has loaded: send the latest payload and show the
+/// window at its remembered spot if the main window is still minimized.
+fn reveal_island(app: &AppHandle) {
+    let Some(payload) = island_wanted(app) else { return };
+    let Some(island) = app.get_webview_window("island") else { return };
+    let _ = island.emit("island-render", payload);
+    if !island.is_visible().unwrap_or(false) {
+        place_island(app);
+        let _ = island.show();
+        app.state::<Shell>().island_visible.store(true, Ordering::SeqCst);
+    }
+}
+
+fn reconcile_island(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    match island_wanted(app) {
+        Some(payload) => {
+            if let Some(island) = app.get_webview_window("island") {
+                if island.is_visible().unwrap_or(false) {
+                    let _ = island.emit("island-render", payload);
+                }
+            } else {
+                let webview_data = std::env::var_os("STILLWAVE_WEBVIEW_DATA")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from);
+                if let Err(e) = build_island(app, shell.port, &shell.api.key, webview_data.as_ref()) {
+                    eprintln!("Stillwave island failed to start: {e}");
+                }
+            }
+        }
+        None => {
+            if let Some(island) = app.get_webview_window("island") {
+                remember_island(app);
+                if island.is_visible().unwrap_or(false) {
+                    let _ = island.hide();
+                }
+                shell.island_visible.store(false, Ordering::SeqCst);
+                shell.island_placed.store(false, Ordering::SeqCst);
+                let _ = island.destroy();
+            }
+        }
+    }
+}
+
+fn sync_island(app: &AppHandle) {
+    // Defer to the event loop: creating or destroying a WebView2 window inside
+    // a window event handler can deadlock on Windows.
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || reconcile_island(&a));
 }
 
 fn capture_state(app: &AppHandle) {
@@ -385,7 +468,7 @@ pub fn run() {
         .ok()
         .filter(|k| !k.trim().is_empty())
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let (port, listener, playback, playback_for_boot) = match tauri::async_runtime::block_on(async {
+    let (port, listener, playback) = match tauri::async_runtime::block_on(async {
         let mut last_err: Option<std::io::Error> = None;
         let mut bound = None;
         for offset in 0..10u16 {
@@ -410,7 +493,7 @@ pub fn run() {
             source::default_resolve(),
             source::default_download(client),
         );
-        Ok::<_, std::io::Error>((port, listener, playback.clone(), playback))
+        Ok::<_, std::io::Error>((port, listener, playback))
     }) {
         Ok(v) => v,
         Err(e) => {
@@ -430,16 +513,8 @@ pub fn run() {
             eprintln!("Stillwave service stopped: {e}");
         }
     });
-    tauri::async_runtime::spawn(async move {
-        playback_for_boot.warm("RmYCOm4ehKs", false).await;
-        playback_for_boot.warm("WKZO-CWeOVA", false).await;
-    });
 
     let main_script = init_script(port, &key);
-    let island_script = format!(
-        "window.__STILLWAVE_API = {{ port: {}, key: \"{}\" }};",
-        port, key
-    );
 
     let shell = Shell {
         state_path: state_path.clone(),
@@ -546,6 +621,7 @@ pub fn run() {
                 .background_color(Color(250, 250, 250, 255))
                 .center()
                 .visible(false)
+                .additional_browser_args(BROWSER_ARGS)
                 .initialization_script(&main_script);
             if let Some(dir) = &webview_data {
                 main_builder = main_builder.data_directory(dir.join("main"));
@@ -573,32 +649,8 @@ pub fn run() {
                 }
             }
 
-            // ---- island window (hidden until the main window is minimized)
-            let mut island_builder = WebviewWindowBuilder::new(app, "island", WebviewUrl::App("island.html".into()))
-                .title("Stillwave Controls")
-                .inner_size(402.0, 76.0)
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .resizable(false)
-                .maximizable(false)
-                .minimizable(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .visible(false)
-                .initialization_script(&island_script);
-            if let Some(dir) = &webview_data {
-                island_builder = island_builder.data_directory(dir.join("island"));
-            }
-            let island = island_builder.build()?;
-            {
-                let shell = handle.state::<Shell>();
-                let ws = shell.state.lock().unwrap().clone();
-                if let Some(r) = ws.island {
-                    let _ = island.set_position(PhysicalPosition::new(r.x, r.y));
-                    shell.island_placed.store(true, Ordering::SeqCst);
-                }
-            }
+            // The island window is created on demand by `reconcile_island`
+            // when the main window is minimized, and closed again on restore.
 
             let a = handle.clone();
             main.on_window_event(move |event| match event {
@@ -611,15 +663,6 @@ pub fn run() {
                     sync_island(&a);
                 }
                 WindowEvent::Destroyed => capture_state(&a),
-                _ => {}
-            });
-
-            let a2 = handle.clone();
-            island.on_window_event(move |event| match event {
-                WindowEvent::CloseRequested { api, .. } => {
-                    api.prevent_close();
-                }
-                WindowEvent::Moved(_) => remember_island(&a2),
                 _ => {}
             });
 

@@ -85,10 +85,18 @@ export default function Lyrics({
     let frame,
       last = -2,
       previous,
-      painted = -2;
+      painted = -2,
+      paintedAt = 0;
     const reduced =
       reducedMotion || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    function draw() {
+    function draw(stamp) {
+      // Cap the word-fill repaint at ~30 fps instead of every display frame.
+      const at = typeof stamp === "number" ? stamp : performance.now();
+      if (typeof stamp === "number" && at - paintedAt < 32) {
+        if (!player.paused) frame = requestAnimationFrame(draw);
+        return;
+      }
+      paintedAt = at;
       const now = player.currentTime + offset;
       const index = lines.findLastIndex((l) => l.at <= now);
       if (index < 0 && last >= 0 && !manual) box.scrollTop = 0;
