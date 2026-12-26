@@ -1,30 +1,24 @@
-# Stillwave 3.0.0 for Windows x64
+# Stillwave 3.1.0 for Windows x64
 
-Download **Stillwave_3.0.0_x64-setup.exe** for a per-user installation or extract **Stillwave_3.0.0_x64-portable.zip** and run Stillwave.exe. Quit earlier versions first. Microsoft Edge WebView2 is required. The binaries are unsigned.
+## Private listening parties
 
-> **Online playback caveat** — YouTube Music returned HTTP 403 during final live search testing after earlier successful requests. Cached search results and local playback worked. Fresh searches and online playback may be unavailable while the provider refuses requests. End-to-end streaming is unverified.
+Sign in, publish a listening profile and open **Friends → Start party**. Copy your invitation and send it privately. Everyone else opens **Friends**, pastes the code and chooses **Join**. Use version 3.1.0 on every device.
 
-## Changes
+Everyone sees the roster. The leader controls each session separately. New arrivals start in **Listen only**.
 
-- The Rust and Tauri application is now the sole Windows build. The previous Electron and Python implementation remains accessible at tag v2.0.
-- Playback progress updates the footer independently of the rest of the interface. The floating player receives continuous time updates while the main window is hidden.
-- Rust borrows catalog and playlist metadata directly from parsed responses. The lyric index is processed one record at a time, and disk cache writes use buffered serialization with separate temporary files.
-- Audio streaming avoids allocating new paths per chunk. The build skips unused static and dynamic library outputs.
+| Access | What a member can do |
+| --- | --- |
+| Listen only | Follow the shared player |
+| Half | Pause only |
+| Full | Play, pause, skip, select an online track, seek and adjust party volume |
+| Custom | Choose play, pause, skip, seek and volume individually. Selecting a different track requires both play and skip. |
 
-## Compatibility and checks
+Volume applies to the app on every connected device. Check your volume before joining. The leader owns the queue and can revoke permissions or end the party. Rejoining creates a fresh session. Only the leader sees the invitation in the party panel. Anyone who receives the code can forward it. End the party and start another one to replace it.
 
-The WebView2 profile identifier, CSS, player controls and cloud schema are retained. The interface still runs React and the package includes yt-dlp. Local acoustic alignment still lacks an ONNX runtime. Lyric timing depends on the selected source. Online availability varies by provider.
+The leader checks incoming commands and broadcasts playback updates over Supabase Realtime. Each listener obtains the track independently. Position correction compensates for network delay, buffering and playback speed. Network conditions, device output latency and regional availability can affect sync. Local files are excluded.
 
-47 Rust unit tests, 4 HTTP integration tests and 4 JavaScript tests passed. Windows checks covered local WAV import, playback, seeking, pause, bookmarking and cached catalog search. Floating controls opened and closed in three consecutive cycles, taking 0.6 to 5.4 seconds to open. The installer payload was checked against the portable binaries. The installation flow, every external provider, live account synchronization and Discord were not fully tested.
+## Playback and installation
 
-## Windows playback measurements
+This release also includes first-play fixes for provider availability timing, stalled transfers, media types and retries. The app can open YouTube Music or use a local copy if streaming fails.
 
-Two baseline runs and one final release run, each with a fresh profile, the same silent 90-second local WAV, WebView2 debugging enabled and the On this device view open. Each sample covers 10 seconds. CPU is summed process time as a percentage of one logical core for processes present at both endpoints. Memory is total process-tree private bytes at the end of each interval, including WebView2. Background activity and startup work varied.
-
-| Version | Playback CPU | Playback MiB | Paused CPU | Paused MiB |
-| --- | --- | --- | --- | --- |
-| 2.0 run 1 | 7.50% | 290.1 | 0.47% | 305.0 |
-| 2.0 run 2 | 5.00% | 286.9 | 0.62% | 319.5 |
-| 3.0 final | 2.66% | 296.2 | 0.47% | 316.2 |
-
-Playback CPU was lower in this sample. Earlier development builds varied considerably. These measurements do not establish lower overall RAM, battery consumption or a ranking against other players.
+Choose the Windows installer or extract the portable ZIP with yt-dlp.exe beside Stillwave.exe. Windows 10 or 11 x64 with WebView2 is required. The installer is unsigned.

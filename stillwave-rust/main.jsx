@@ -300,7 +300,7 @@ function App({ user }) {
     [albums, save] = field("albums"),
     [lists, edit] = field("lists"),
     [dark, theme] = saved("dark", false),
-    [vol, volume] = saved("vol", 0.72);
+    [vol, setVolume] = saved("vol", 0.72);
   const sessionKey = "queue:" + (user?.id || "guest");
   const [restored] = state(() => {
     try {
@@ -323,6 +323,7 @@ function App({ user }) {
     [idx, index] = state(restored?.index || 0),
     [playing, play] = state(false),
     [busy, loading] = state(false),
+    [failedTrack, setFailedTrack] = state(null),
     clock = ref(null),
     [duration, length] = state(0),
     [shuffle, mix] = state(false),
@@ -349,6 +350,7 @@ function App({ user }) {
     [filter, filterBy] = state(""),
     [order, sort] = state("Default"),
     [history, historySet] = saved("search-" + (user?.id || "guest"), []);
+  const partyControl = ref(null);
   const audio = ref(),
     serial = ref(0),
     main = ref(),
@@ -416,17 +418,18 @@ function App({ user }) {
   const score = useScore(track, duration, panel === "Lyrics");
   useSound(audio, prefs);
   effect(() => {
-    const send = () => window.desktop?.updateIsland?.({
-      enabled: island,
-      title: track?.name,
-      artist: track?.artists?.map((a) => a.name).join(", "),
-      img: track?.img,
-      playing,
-      busy,
-      time: audio.current?.currentTime || 0,
-      duration,
-      vol,
-    });
+    const send = () =>
+      window.desktop?.updateIsland?.({
+        enabled: island,
+        title: track?.name,
+        artist: track?.artists?.map((a) => a.name).join(", "),
+        img: track?.img,
+        playing,
+        busy,
+        time: audio.current?.currentTime || 0,
+        duration,
+        vol,
+      });
     send();
     // Send playback ticks only while the native floating window is open.
     const refresh = () => {
@@ -525,7 +528,28 @@ function App({ user }) {
     );
     toast("Saved at " + fmt(at) + " · Saved moments");
   }
+  function partyRequest(action, value) {
+    return partyControl.current?.request(action, value);
+  }
+  function volume(value) {
+    const n = typeof value === "function" ? value(audio.current.volume) : value;
+    if (!partyRequest("volume", n)) setVolume(n);
+  }
+  function resetPlayback() {
+    serial.current++;
+    jump.current = null;
+    const a = audio.current;
+    a.pause();
+    a.removeAttribute("src");
+    a.load();
+    loading(false);
+    play(false);
+    mark(null);
+    sleep(0);
+  }
   function markLoop() {
+    if (partyControl.current && !partyControl.current.leader)
+      return toast("The leader controls looping");
     setStopAfter(false);
     const pos = audio.current.currentTime;
     if (!duration) return;
@@ -572,6 +596,8 @@ function App({ user }) {
   }
   const currentQueue = queue.length ? queue : home.songs;
   function changeQueue(songs, position = idx) {
+    if (partyControl.current && !partyControl.current.leader)
+      return toast("The leader manages the queue");
     rememberQueue({
       songs: currentQueue,
       position: idx,
@@ -768,46 +794,17 @@ function App({ user }) {
   effect(() => {
     audio.current.volume = vol;
   }, [vol]);
-  const visible =
-    data?.songs ||
-    playlist?.songs ||
-    (page === "Liked Songs"
-      ? likes
-      : page === "Recently Played"
-        ? recent
-        : page === "Home"
-          ? home.songs
-          : null);
   effect(() => {
-    if (!visible?.length || !navigator.onLine) return;
-    let timer,
-      alive = true,
-      attempts = 0;
-    const queue = visible
-      .slice(0, 6)
-      .filter((t) => !t.local && !has(offline.tracks, t));
-    async function run() {
-      // One prefetch at a time keeps only a single yt-dlp helper alive.
-      const batch = queue.splice(0, 1);
-      const accepted = await Promise.all(batch.map((t) => warm(t)));
-      if (!alive) return;
-      queue.unshift(...batch.filter((_, i) => !accepted[i]));
-      if (queue.length && ++attempts < 12)
-        timer = setTimeout(run, accepted.every(Boolean) ? 200 : 950);
-    }
-    run();
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [visible?.[0]?.id, page]);
-  effect(() => {
+    if (partyControl.current && !partyControl.current.leader) return;
     if (!playing || shuffle || repeat === 2) return;
     const next = queue[idx + 1] || (repeat ? queue[0] : null);
     if (!has(offline.tracks, next)) warm(next, true);
-    warm(queue[idx + 2]);
   }, [playing, idx, queue, shuffle, repeat]);
-  async function start(q, n = 0, auto = false, from = 0) {
+  async function start(q, n = 0, auto = false, from = 0, following = false) {
+    if (!following && partyControl.current) {
+      if (q[n]?.local) return toast("Leave the party to play local tracks");
+      if (partyRequest("track", q[n])) return;
+    }
     if (!q.length) {
       toast("No available songs");
       return;
@@ -835,6 +832,24 @@ function App({ user }) {
     play(false);
     setQueue(q);
     index(n);
+    setFailedTrack(null);
+    let failure;
+    const deadline = setTimeout(() => {
+      if (seq !== serial.current) return;
+      serial.current++;
+      a.pause();
+      a.removeAttribute("src");
+      a.load();
+      loading(false);
+      play(false);
+      if (auto && n + 1 < q.length) {
+        toast("Track timed out. Playing the next song.");
+        start(q, n + 1, true);
+      } else {
+        setFailedTrack(t.id);
+        toast("Audio timed out. Press Play to retry.");
+      }
+    }, 32000);
     try {
       if (has(offline.tracks, t)) {
         const blob = await offline.blob(t.id);
@@ -844,21 +859,60 @@ function App({ user }) {
         a.src = objectURL.current;
       } else {
         if (t.local) throw Error();
+        a.removeAttribute("src");
+        a.load();
+        const result = await get("prepare/" + encodeURIComponent(t.id));
+        if (seq !== serial.current) return;
+        failure = result.failure;
+        if (failure) throw Error(failure);
         a.src = "/api/audio/" + t.id;
+      }
+      // A guest may still be buffering when the leader pauses or changes tracks.
+      if (following) {
+        const current = following();
+        if (!current || current.id !== t.id) return;
+        jump.current = current.position;
+        if (!current.playing) {
+          a.preload = "auto";
+          a.load();
+          return;
+        }
       }
       await a.play();
     } catch {
       if (seq === serial.current) {
-        if (auto && n + 1 < q.length) {
+        if (
+          auto &&
+          !["limited", "denied"].includes(failure) &&
+          n + 1 < q.length
+        ) {
           toast("Track unavailable. Playing the next song.");
           start(q, n + 1, true);
-        } else toast("Couldn’t play this track. Try another song or retry.");
+        } else {
+          setFailedTrack(t.id);
+          const messages = {
+            denied:
+              "YouTube declined this stream. Open YouTube Music or use a local file.",
+            limited: "YouTube is limiting requests. Try again later.",
+            timeout: "The audio server timed out. Press Play to retry.",
+            resolver: "YouTube did not provide a playable stream.",
+            invalid: "This track has an invalid ID.",
+            download:
+              "The audio download failed. Check your connection or use a local file.",
+          };
+          toast(
+            messages[failure] ||
+              "Audio unavailable. Check your connection or choose a local file.",
+          );
+        }
       }
     } finally {
+      clearTimeout(deadline);
       if (seq === serial.current) loading(false);
     }
   }
   function toggle() {
+    if (partyRequest(playing ? "pause" : "play")) return;
     const a = audio.current;
     if (busy) {
       jump.current = null;
@@ -875,6 +929,7 @@ function App({ user }) {
     else start(queue.length ? queue : home.songs, idx);
   }
   function skip(d, auto = false) {
+    if (partyRequest("skip", d)) return;
     const q = queue.length ? queue : home.songs;
     if (!q.length) return;
     if (auto && repeat === 2) {
@@ -901,6 +956,7 @@ function App({ user }) {
     start(q, (n + q.length) % q.length, auto);
   }
   function seek(n) {
+    if (partyRequest("seek", +n)) return;
     if (duration) {
       audio.current.currentTime = +n;
       clock.current?.(+n);
@@ -936,7 +992,12 @@ function App({ user }) {
         const d = e.key === "ArrowRight" ? 1 : -1;
         e.shiftKey
           ? skip(d)
-          : seek(Math.min(duration, Math.max(0, audio.current.currentTime + d * 5)));
+          : seek(
+              Math.min(
+                duration,
+                Math.max(0, audio.current.currentTime + d * 5),
+              ),
+            );
       }
       if (e.key.toLowerCase() === (prefs.keys || "lqm")[0])
         show(panel === "Lyrics" ? "" : "Lyrics");
@@ -1774,7 +1835,48 @@ function App({ user }) {
                   <button className="title" onClick={() => show("Now playing")}>
                     {track.name}
                   </button>
-                  {busy ? <small>Preparing audio…</small> : names(track)}
+                  {busy ? (
+                    <small>Preparing audio…</small>
+                  ) : failedTrack === track.id && !track.local ? (
+                    <small className="trackRecovery">
+                      <button
+                        onClick={() =>
+                          window.desktop
+                            .openTrack(track.id)
+                            .catch(() => toast("Could not open YouTube Music"))
+                        }
+                      >
+                        YouTube Music
+                      </button>
+                      <label>
+                        Use file
+                        <input
+                          hidden
+                          type="file"
+                          accept="audio/*"
+                          onChange={async (e) => {
+                            const file = e.target.files[0];
+                            if (!file) return;
+                            e.target.value = "";
+                            const seq = serial.current;
+                            try {
+                              await offline.save(track, file);
+                              if (seq === serial.current) {
+                                setFailedTrack(null);
+                                toast(
+                                  "Saved to this track. Press Play to listen.",
+                                );
+                              }
+                            } catch {
+                              toast("Could not save this audio file.");
+                            }
+                          }}
+                        />
+                      </label>
+                    </small>
+                  ) : (
+                    names(track)
+                  )}
                 </div>
                 {heart(track)}
                 {more(track)}
@@ -1828,7 +1930,8 @@ function App({ user }) {
                   className="bookmark"
                   i={
                     moments.some(
-                      (x) => x.track.id === track.id && Math.abs(x.at - time) < 1,
+                      (x) =>
+                        x.track.id === track.id && Math.abs(x.at - time) < 1,
                     )
                       ? BookmarkCheck
                       : Bookmark
@@ -1897,6 +2000,7 @@ function App({ user }) {
           if (Number.isFinite(e.target.duration)) length(e.target.duration);
         }}
         onEnded={() => {
+          if (partyControl.current && !partyControl.current.leader) return;
           if (stopAfter) {
             setStopAfter(false);
             mark(null);
@@ -1917,6 +2021,14 @@ function App({ user }) {
           </header>
         )}
         <Social
+          control={partyControl}
+          skip={skip}
+          seek={seek}
+          reset={resetPlayback}
+          setVolume={setVolume}
+          volume={vol}
+          adjust={volume}
+          rate={prefs.rate}
           settings={() => show("Settings")}
           visible={panel === "Friends"}
           user={user}

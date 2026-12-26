@@ -248,3 +248,77 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.friends .partyBox {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  margin: 10px 0 22px;
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+.partyBox h3,
+.partyBox p {
+  margin: 0;
+}
+.partyBox small,
+.partyBox p {
+  color: var(--sub);
+}
+.partyBox .partyLine,
+.partyBox form,
+.partyRights {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.partyBox input:not([type="checkbox"]),
+.partyBox select {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 10px;
+  font: inherit;
+}
+.partyBox input[readonly] {
+  font-family: monospace;
+  font-size: 13px;
+}
+.partyBox input[type="range"] {
+  display: block;
+  width: 100%;
+  padding: 0;
+  margin: 10px 0;
+  accent-color: var(--red);
+}
+.partyMember {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.partyMember select {
+  max-width: 170px;
+  font-size: 13px;
+}
+.partyRights {
+  justify-content: flex-start;
+  margin-top: 12px;
+}
+.partyRights label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  text-transform: capitalize;
+  font-size: 13px;
+}
+.partyRights input {
+  accent-color: var(--red);
+}
+.partyBox button:disabled {
+  opacity: 0.5;
+}

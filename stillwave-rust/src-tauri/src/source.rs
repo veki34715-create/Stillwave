@@ -72,6 +72,7 @@ fn headers_from(v: &Value) -> Vec<(String, String)> {
 pub async fn resolve_video(id: &str) -> Result<Resolved, String> {
     let url = format!("https://music.youtube.com/watch?v={id}");
     let args = [
+        "--ignore-config",
         "-J",
         "--no-warnings",
         "--no-playlist",
@@ -84,19 +85,19 @@ pub async fn resolve_video(id: &str) -> Result<Resolved, String> {
         "1",
         "--js-runtimes",
         "node",
+        "--extractor-args",
+        "youtube:skip=hls,dash,translated_subs",
         "-f",
-        "ba[ext=webm][protocol=https]/ba[ext=webm]/ba[ext=m4a]",
+        "ba[ext=webm][protocol=https]/ba[ext=m4a][protocol=https]",
     ];
-    let v = run_json(&url, &args, Duration::from_secs(25)).await?;
+    let v = run_json(&url, &args, Duration::from_secs(14)).await?;
     let direct = v.get("url").and_then(|u| u.as_str()).ok_or_else(|| "No audio".to_string())?;
     let filesize = v
         .get("filesize")
-        .and_then(|x| x.as_u64())
-        .or_else(|| v.get("filesize_approx").and_then(|x| x.as_u64()));
-    let available_at = v
-        .get("release_timestamp")
-        .and_then(|x| x.as_u64())
-        .or_else(|| v.get("timestamp").and_then(|x| x.as_u64()));
+        .and_then(|x| x.as_u64());
+    // The provider sets a separate not-before time for the selected format.
+    // Upload and publication dates are unrelated to stream readiness.
+    let available_at = v.get("available_at").and_then(Value::as_u64);
     Ok(Resolved {
         url: direct.to_string(),
         filesize,
@@ -130,7 +131,7 @@ async fn download_to_file(client: &reqwest::Client, job: DownloadJob) -> Result<
         std::fs::write(&job.part, seed).map_err(|e| e.to_string())?;
         have = seed.len() as u64;
     } else {
-        let _ = std::fs::write(&job.part, b"");
+        std::fs::write(&job.part, b"").map_err(|e| e.to_string())?;
     }
     let mut req = client.get(&job.url);
     for (k, v) in &job.headers {
@@ -158,7 +159,7 @@ async fn download_to_file(client: &reqwest::Client, job: DownloadJob) -> Result<
     } else if status.as_u16() != 200 {
         return Err(format!("audio status {status}"));
     }
-    if total.is_none() {
+    if status.as_u16() == 200 || total.is_none() {
         if let Some(len) = resp.content_length() {
             total = Some(have + len);
         }

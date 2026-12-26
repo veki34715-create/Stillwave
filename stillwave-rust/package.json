@@ -1,6 +1,6 @@
 {
   "name": "stillwave-rust",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Stillwave desktop music player — Rust + Tauri 2 port",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "dev": "vite build && tauri dev",
     "build": "vite build",
     "tauri": "tauri",
-    "test": "node --test test_score.js test_social.mjs"
+    "test": "node --test test_score.js test_social.mjs test_party.mjs"
   },
   "devDependencies": {
     "@braccato/parsers": "^0.4.3",

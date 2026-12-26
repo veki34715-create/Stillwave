@@ -6,7 +6,7 @@ try {
     $binary = Get-Item src-tauri/target/release/stillwave.exe
     if ($binary.VersionInfo.ProductVersion -ne $version) { throw 'Rebuild the release binary first' }
     $helper = Get-Item src-tauri/target/release/yt-dlp.exe
-    if ((Get-FileHash $helper).Hash -ne 'AC8ABEF21E2C2A6A341CFF7969B05497AAD40390B22BEB5AB1BD1CDCF8792DF5') { throw 'Unexpected yt-dlp build' }
+    if ((Get-FileHash $helper).Hash -ne '4ECF269CF8D492DF9A1E5C8B52658A2B531BB18CB7739045229707FA3D8C76B6') { throw 'Unexpected yt-dlp build' }
     $folder = New-Item -ItemType Directory -Force "release/portable-$version"
     Copy-Item $binary "$folder/Stillwave.exe"
     Copy-Item $helper "$folder/yt-dlp.exe"

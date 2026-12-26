@@ -4,22 +4,22 @@ Unicode true
 
 !define APPNAME "Stillwave"
 !define COMPANY "Stillwave"
-!define VERSION "3.0.0"
+!define VERSION "3.1.0"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillwave"
 
 Name "${APPNAME} ${VERSION}"
-OutFile "..\release\Stillwave_3.0.0_x64-setup.exe"
+OutFile "..\release\Stillwave_3.1.0_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Stillwave"
 InstallDirRegKey HKCU "Software\Stillwave" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-VIProductVersion "3.0.0.0"
+VIProductVersion "3.1.0.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${COMPANY}"
 VIAddVersionKey "FileDescription" "Stillwave desktop music player installer"
-VIAddVersionKey "FileVersion" "3.0.0.0"
-VIAddVersionKey "ProductVersion" "3.0.0"
+VIAddVersionKey "FileVersion" "3.1.0.0"
+VIAddVersionKey "ProductVersion" "3.1.0"
 VIAddVersionKey "LegalCopyright" "MIT License"
 
 !define MUI_ICON "..\src-tauri\icons\icon.ico"
@@ -63,7 +63,15 @@ Section "Stillwave" SecMain
   WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
-  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  ; Count the installed binaries, without walking unrelated user folders.
+  FileOpen $1 "$INSTDIR\Stillwave.exe" r
+  FileSeek $1 0 END $0
+  FileClose $1
+  FileOpen $1 "$INSTDIR\yt-dlp.exe" r
+  FileSeek $1 0 END $2
+  FileClose $1
+  IntOp $0 $0 + $2
+  IntOp $0 $0 / 1024
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
 SectionEnd

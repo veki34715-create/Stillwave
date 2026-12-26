@@ -1,4 +1,4 @@
-Stillwave 3.0.0 - Third-party notices
+Stillwave 3.1.0 - Third-party notices
 ======================================
 
 Stillwave

@@ -406,6 +406,14 @@ fn app_version(app: AppHandle) -> String {
 }
 
 #[tauri::command]
+fn open_track(id: String) -> Result<(), String> {
+    if !playback::valid_id(&id) {
+        return Err("Invalid track".into());
+    }
+    open_url(&format!("https://music.youtube.com/watch?v={id}"))
+}
+
+#[tauri::command]
 fn open_release() -> Result<(), String> {
     open_url(RELEASES_URL)
 }
@@ -497,6 +505,8 @@ pub fn run() {
         }
         let (port, listener) = bound.ok_or_else(|| last_err.unwrap_or_else(|| std::io::Error::other("no free port")))?;
         let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(6))
+            .read_timeout(Duration::from_secs(9))
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
             .build()
             .map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -560,6 +570,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_version,
             open_release,
+            open_track,
             set_mini,
             update_island,
             island_control

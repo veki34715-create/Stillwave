@@ -50,6 +50,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/import", post(import_api))
         .route("/api/match", post(match_api))
         .route("/api/presence", post(presence_api))
+        .route("/api/prepare/{id}", get(prepare_api))
         .route("/api/warm/{id}", get(warm_api))
         .route("/api/next/{id}", get(next_api))
         .route("/api/audio/{id}", get(audio_api).head(audio_api))
@@ -357,9 +358,6 @@ async fn search_api(State(st): State<Shared>, q: Query<HashMap<String, String>>)
 }
 
 async fn home_api(State(st): State<Shared>) -> Response {
-    for v in ["RmYCOm4ehKs", "WKZO-CWeOVA"] {
-        st.playback.warm(v, false).await;
-    }
     let artist_futs = NAMES.iter().map(|q| search_cached(&st, q, "artists"));
     let song_futs = PICKS.iter().map(|q| search_cached(&st, q, "songs"));
     let (artists, songs) = tokio::join!(join_all(artist_futs), join_all(song_futs));
@@ -800,6 +798,23 @@ async fn presence_api(State(st): State<Shared>, Json(body): Json<PresenceBody>) 
 
 // ---------------------------------------------------------------- playback routes
 
+// HTMLMediaElement hides HTTP errors. Return only a safe failure category,
+ // never the provider URL, query parameters, or resolver output.
+async fn prepare_api(State(st): State<Shared>, AxPath(id): AxPath<String>) -> Json<Value> {
+    let failure = if !crate::playback::valid_id(&id) {
+        Some("invalid")
+    } else if let Some(task) = st.playback.prepare(&id).await {
+        if task.wait_ready(Duration::from_secs(30)).await {
+            task.failure()
+        } else {
+            Some("timeout")
+        }
+    } else {
+        None
+    };
+    Json(json!({"failure": failure}))
+}
+
 async fn warm_api(
     State(st): State<Shared>,
     AxPath(id): AxPath<String>,
@@ -864,6 +879,29 @@ fn file_stream(path: PathBuf, start: u64, len: u64) -> Body {
     Body::from_stream(stream)
 }
 
+// Older cache names always end in .webm, including MP4 fallback streams.
+fn media_type(path: &Path, fallback: &'static str) -> &'static str {
+    use std::io::Read;
+    let mut header = [0; 8];
+    if std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut header)).is_ok() {
+        if &header[4..] == b"ftyp" {
+            return "audio/mp4";
+        }
+        if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+            return "audio/webm";
+        }
+    }
+    fallback
+}
+
+#[test]
+fn detect_mp4_in_webm_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.webm");
+    std::fs::write(&path, b"0000ftypM4A ").unwrap();
+    assert_eq!(media_type(&path, "audio/webm"), "audio/mp4");
+}
+
 async fn audio_api(
     State(st): State<Shared>,
     AxPath(id): AxPath<String>,
@@ -881,10 +919,11 @@ async fn audio_api(
     let is_head = method == Method::HEAD;
 
     if let Some(task) = st.playback.prepare(&id).await {
-        if !task.wait_ready(Duration::from_secs(75)).await {
+        if !task.wait_ready(Duration::from_secs(30)).await {
             return json_err(StatusCode::GATEWAY_TIMEOUT, "");
         }
         if !task.is_done() {
+            let mime = media_type(&task.part, mime);
             let Some(size) = task.total() else {
                 return json_err(StatusCode::GATEWAY_TIMEOUT, "");
             };
@@ -920,6 +959,7 @@ async fn audio_api(
     if !st.playback.has_file(&id) {
         return json_err(StatusCode::BAD_GATEWAY, "Audio unavailable");
     }
+    let mime = media_type(&path, mime);
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let (start, end, ranged) = parse_range(raw_range.as_deref(), size);
     if size > 0 && start > end {

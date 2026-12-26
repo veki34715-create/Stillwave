@@ -12,6 +12,7 @@
   window.desktop = {
     islandVisible: () => controlsVisible,
     version: () => invoke("app_version"),
+    openTrack: (id) => invoke("open_track", { id }),
     release: () => invoke("open_release"),
     mini: (on) => invoke("set_mini", { on: !!on }),
     updateIsland: (payload) => invoke("update_island", { payload: payload || {} }),

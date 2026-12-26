@@ -34,6 +34,23 @@ pub struct Resolved {
     pub available_at: Option<u64>,
 }
 
+impl Resolved {
+    async fn wait_until_available(&self) -> Result<(), String> {
+        let Some(at) = self.available_at else { return Ok(()) };
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default().as_secs();
+        let wait = at.saturating_sub(now);
+        // Keep a future release from occupying a worker past the UI deadline.
+        if wait > 30 {
+            return Err("Not yet available".into());
+        }
+        if wait > 0 {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+        }
+        Ok(())
+    }
+}
+
 pub type ResolveFn = Arc<dyn Fn(String) -> BoxFuture<'static, Result<Resolved, String>> + Send + Sync>;
 
 pub struct DownloadJob {
@@ -79,6 +96,7 @@ pub struct Transfer {
     total: Mutex<Option<u64>>,
     received: AtomicU64,
     done: AtomicBool,
+    failure: Mutex<Option<&'static str>>,
     notify: Notify,
     pending: Mutex<Option<Arc<PendingState>>>,
     prefix: Mutex<Option<Bytes>>,
@@ -93,6 +111,10 @@ impl Transfer {
     pub fn received(&self) -> u64 {
         self.received.load(Ordering::SeqCst)
     }
+    pub fn failure(&self) -> Option<&'static str> {
+        *self.failure.lock().unwrap()
+    }
+
     pub fn is_done(&self) -> bool {
         self.done.load(Ordering::SeqCst)
     }
@@ -133,6 +155,7 @@ impl Transfer {
     async fn run(self: Arc<Self>) {
         let mut error: Option<String> = None;
         let mut pending = self.pending.lock().unwrap().take();
+        let was_prefetched = pending.is_some();
         let prefix = self.prefix.lock().unwrap().clone();
         for attempt in 0..2 {
             let resolved = if attempt == 0 {
@@ -150,6 +173,10 @@ impl Transfer {
                     continue;
                 }
             };
+            if let Err(e) = res.wait_until_available().await {
+                error = Some(e);
+                break;
+            }
             if let Some(size) = res.filesize {
                 *self.total.lock().unwrap() = Some(size);
             }
@@ -187,8 +214,13 @@ impl Transfer {
                     error = Some("No audio".to_string());
                 }
                 Err(e) => {
+                    // A fresh denial is definitive. Only refresh a prefetched URL.
+                    let denied = e.starts_with("audio status 403") || e.starts_with("audio status 429");
                     error = Some(e);
-                    let received_now = seed.as_ref().map(|s| s.len()).unwrap_or(0) > 0;
+                    if denied && !was_prefetched {
+                        break;
+                    }
+                    let received_now = self.received() > 0;
                     if attempt == 1 || received_now {
                         break;
                     }
@@ -200,7 +232,7 @@ impl Transfer {
                 let now = SystemTime::now();
                 for entry in entries.flatten() {
                     let p = entry.path();
-                    if p == self.path {
+                    if p == self.path || !matches!(p.extension().and_then(|s| s.to_str()), Some("webm" | "m4a")) {
                         continue;
                     }
                     let old = entry
@@ -208,13 +240,27 @@ impl Transfer {
                         .ok()
                         .and_then(|m| m.modified().ok())
                         .and_then(|t| now.duration_since(t).ok())
-                        .map(|d| d.as_secs() > 86400)
+                        .map(|d| d.as_secs() > 30 * 86400)
                         .unwrap_or(false);
                     if old {
                         let _ = std::fs::remove_file(p);
                     }
                 }
             }
+        }
+        if let Some(reason) = error {
+            let code = if reason.contains("403") || reason.contains("Sign in") {
+                "denied"
+            } else if reason.contains("429") {
+                "limited"
+            } else if reason.contains("timed out") {
+                "timeout"
+            } else if reason.starts_with("yt-dlp") {
+                "resolver"
+            } else {
+                "download"
+            };
+            *self.failure.lock().unwrap() = Some(code);
         }
         self.done.store(true, Ordering::SeqCst);
         self.notify.notify_waiters();
@@ -444,22 +490,17 @@ impl Playback {
             if let Some(res) = ok {
                 if let Some(size) = res.filesize {
                     if size > PREFIX_SIZE as u64 {
-                        let wait = res
-                            .available_at
-                            .map(|at| {
-                                let now = SystemTime::now()
-                                    .duration_since(SystemTime::UNIX_EPOCH)
-                                    .map(|d| d.as_secs())
-                                    .unwrap_or(0);
-                                at.saturating_sub(now)
-                            })
-                            .unwrap_or(0);
                         let pb2 = Arc::clone(&pb);
                         let st2 = Arc::clone(&st);
                         let vid = video.clone();
                         tokio::spawn(async move {
-                            if wait > 0 {
-                                tokio::time::sleep(Duration::from_secs(wait)).await;
+                            if res.wait_until_available().await.is_err() {
+                                return;
+                            }
+                            // The foreground player may have claimed this URL while we waited.
+                            if !pb2.inner.lock().unwrap().pending.get(&vid)
+                                .is_some_and(|p| Arc::ptr_eq(&p.state, &st2)) {
+                                return;
                             }
                             pb2.fetch_prefix(vid, st2, res).await;
                         });
@@ -572,39 +613,17 @@ impl Playback {
         }
         self.prune();
         let path = self.media(id)?;
-        let need_resolve = {
-            let inner = self.inner.lock().unwrap();
-            if let Some(t) = inner.active.get(id) {
-                return Some(Arc::clone(t));
-            }
-            !inner.pending.contains_key(id)
-        };
-        if need_resolve {
-            self.schedule_resolve(id);
+        // Claim the transfer and its prefetched URL atomically. Never create
+        // a pending state with no resolver to wake its waiters.
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(t) = inner.active.get(id) {
+            return Some(Arc::clone(t));
         }
-        let (prefix, pending_state) = {
-            let mut inner = self.inner.lock().unwrap();
-            if let Some(t) = inner.active.get(id) {
-                return Some(Arc::clone(t));
-            }
-            let prefix = inner.prefixes.remove(id);
-            let state = inner
-                .pending
-                .get(id)
-                .map(|p| Arc::clone(&p.state))
-                .unwrap_or_else(|| {
-                    let state = Arc::new(PendingState {
-                        result: Mutex::new(None),
-                        notify: Notify::new(),
-                    });
-                    inner.pending.insert(
-                        id.to_string(),
-                        Pending { stamp: Instant::now(), state: Arc::clone(&state) },
-                    );
-                    state
-                });
-            (prefix, state)
-        };
+        if self.has_file(id) {
+            return None;
+        }
+        let pending_state = inner.pending.remove(id).map(|p| p.state);
+        let prefix = inner.prefixes.remove(id);
         let part = PathBuf::from(format!("{}.part", path.display()));
         let transfer = Arc::new(Transfer {
             id: id.to_string(),
@@ -613,16 +632,15 @@ impl Playback {
             total: Mutex::new(None),
             received: AtomicU64::new(0),
             done: AtomicBool::new(false),
+            failure: Mutex::new(None),
             notify: Notify::new(),
-            pending: Mutex::new(Some(Arc::clone(&pending_state))),
+            pending: Mutex::new(pending_state),
             prefix: Mutex::new(prefix),
             download: Arc::clone(&self.download),
             resolve: Arc::clone(&self.resolve),
         });
-        {
-            let mut inner = self.inner.lock().unwrap();
-            inner.active.insert(id.to_string(), Arc::clone(&transfer));
-        }
+        inner.active.insert(id.to_string(), Arc::clone(&transfer));
+        drop(inner);
         let pb = Arc::clone(self);
         let t = Arc::clone(&transfer);
         let owned = id.to_string();
@@ -813,6 +831,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stalled_download_refreshes_url_and_recovers() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/audio", listener.local_addr().unwrap());
+        let client = reqwest::Client::builder().no_proxy()
+            .read_timeout(Duration::from_millis(300)).build().unwrap();
+        let resolve: ResolveFn = Arc::new(move |_| {
+            let url = url.clone();
+            Box::pin(async move { Ok(Resolved { url, filesize: None, headers: vec![], available_at: None }) })
+        });
+        tokio::spawn(async move {
+            let (mut stalled, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 1024];
+            stalled.read(&mut buf).await.unwrap();
+            let (mut retry, _) = listener.accept().await.unwrap();
+            retry.read(&mut buf).await.unwrap();
+            retry.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\naudio").await.unwrap();
+        });
+        let pb = Playback::new(dir.path().to_owned(), true, client.clone(), resolve, crate::source::default_download(client));
+        let id = "abcDEF12345";
+        let t = pb.prepare(id).await.unwrap();
+        assert!(Arc::ptr_eq(&t, &pb.prepare(id).await.unwrap()));
+        assert!(t.wait_ready(Duration::from_secs(4)).await);
+        assert_eq!(std::fs::read(pb.media(id).unwrap()).unwrap(), b"audio");
+    }
+
+    #[tokio::test]
     async fn failing_resolver_marks_transfer_done_without_file() {
         let dir = tempfile::tempdir().unwrap();
         let resolve: ResolveFn = Arc::new(|_| Box::pin(async { Err("boom".to_string()) }));
@@ -928,11 +974,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn foreground_respects_format_availability() {
+        let dir = tempfile::tempdir().unwrap();
+        let resolve: ResolveFn = Arc::new(|_| Box::pin(async {
+            let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() + 2;
+            Ok(Resolved { available_at: Some(at), ..Default::default() })
+        }));
+        let pb = Playback::new(dir.path().into(), true, test_client(), resolve, byte_downloader(b"ready", 0));
+        let t = pb.prepare("abcDEF12345").await.unwrap();
+        assert!(!t.wait_ready(Duration::from_millis(150)).await);
+        assert!(t.wait_ready(Duration::from_secs(4)).await);
+        assert!(pb.has_file("abcDEF12345"));
+    }
+
+    #[tokio::test]
+    async fn provider_denial_is_reported_without_repeating_fresh_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicU64::new(0));
+        let counter = calls.clone();
+        let download: DownloadFn = Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err("audio status 403 Forbidden".to_owned()) })
+        });
+        let pb = Playback::new(dir.path().into(), true, test_client(), ok_resolver("http://x", 100), download);
+        let t = pb.prepare("abcDEF12345").await.unwrap();
+        assert!(t.wait_ready(Duration::from_secs(3)).await);
+        assert_eq!(t.failure(), Some("denied"));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn stale_cache_files_are_pruned_after_success() {
         let dir = tempfile::tempdir().unwrap();
         let old = dir.path().join("oldfile1234.webm");
         std::fs::write(&old, b"old").unwrap();
-        let old_time = SystemTime::now() - Duration::from_secs(2 * 86400);
+        let old_time = SystemTime::now() - Duration::from_secs(31 * 86400);
         let f = std::fs::OpenOptions::new().write(true).open(&old).unwrap();
         f.set_modified(old_time).unwrap();
         drop(f);
