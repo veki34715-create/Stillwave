@@ -533,6 +533,7 @@ pub fn run() {
     });
     let router = server::router(api.clone());
     tauri::async_runtime::spawn(async move {
+        source::prime_resolver();
         if let Err(e) = axum::serve(listener, router).await {
             eprintln!("Stillwave service stopped: {e}");
         }

@@ -68,30 +68,95 @@ fn headers_from(v: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+const AUDIO_ARGS: &[&str] = &[
+    "--ignore-config",
+    "--print",
+    "%(.{url,filesize,http_headers,available_at})j",
+    "--no-warnings",
+    "--no-playlist",
+    "--skip-download",
+    "--socket-timeout", "12",
+    "--retries", "2",
+    "--extractor-retries", "1",
+    "--js-runtimes", "node",
+    "--extractor-args", "youtube:skip=hls,dash,translated_subs",
+    "-f", "ba[ext=webm][protocol=https]/ba[ext=m4a][protocol=https]",
+];
+
+use std::sync::Mutex;
+use std::time::Instant;
+use tokio::process::Child;
+
+static READY: Mutex<Option<(Instant, Child)>> = Mutex::new(None);
+const IDLE: Duration = Duration::from_secs(30);
+
+/// Start at most one copy while the listener searches. No URL or network
+/// request is supplied until a track actually needs a lookup.
+pub fn prime_resolver() {
+    if std::env::var_os("STILLWAVE_YTDLP").is_some() {
+        return;
+    }
+    let mut slot = READY.lock().unwrap();
+    if slot.is_some() {
+        return;
+    }
+    let Some(program) = ytdlp_path() else { return };
+    let Ok(child) = command(&program)
+        .args(AUDIO_ARGS)
+        .args(["--batch-file", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn() else { return };
+    let stamp = Instant::now();
+    *slot = Some((stamp, child));
+    tokio::spawn(async move {
+        tokio::time::sleep(IDLE).await;
+        let idle = {
+            let mut slot = READY.lock().unwrap();
+            if slot.as_ref().is_some_and(|(time, _)| *time == stamp) {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        if let Some((_, child)) = idle {
+            // Closing stdin lets the bundled helper clean up its temporary files.
+            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait_with_output()).await;
+        }
+    });
+}
+
+async fn audio_json(url: &str) -> Result<Value, String> {
+    use tokio::io::AsyncWriteExt;
+    let prepared = READY.lock().unwrap().take();
+    let timeout = Duration::from_secs(23);
+    if let Some((_, mut child)) = prepared {
+        if let Some(mut input) = child.stdin.take() {
+            if input.write_all(format!("{url}\n").as_bytes()).await.is_ok() {
+                drop(input);
+                let out = tokio::time::timeout(timeout, child.wait_with_output()).await
+                    .map_err(|_| "yt-dlp timed out")?
+                    .map_err(|_| "yt-dlp worker exited")?;
+                if out.status.success() {
+                    return serde_json::from_slice(&out.stdout)
+                        .map_err(|_| "yt-dlp invalid output".to_string());
+                }
+                let err = String::from_utf8_lossy(&out.stderr);
+                return Err(format!("yt-dlp failed: {}", err.lines().last().unwrap_or("")));
+            }
+        }
+    }
+    run_json(url, AUDIO_ARGS, timeout).await
+}
+
 /// Resolve a YouTube Music video id to a direct audio stream URL.
 pub async fn resolve_video(id: &str) -> Result<Resolved, String> {
+    if !crate::playback::valid_id(id) {
+        return Err("Invalid video id".into());
+    }
     let url = format!("https://music.youtube.com/watch?v={id}");
-    let args = [
-        "--ignore-config",
-        "--print",
-        "%(.{url,filesize,http_headers,available_at})j",
-        "--no-warnings",
-        "--no-playlist",
-        "--skip-download",
-        "--socket-timeout",
-        "12",
-        "--retries",
-        "2",
-        "--extractor-retries",
-        "1",
-        "--js-runtimes",
-        "node",
-        "--extractor-args",
-        "youtube:skip=hls,dash,translated_subs",
-        "-f",
-        "ba[ext=webm][protocol=https]/ba[ext=m4a][protocol=https]",
-    ];
-    let v = run_json(&url, &args, Duration::from_secs(23)).await?;
+    let v = audio_json(&url).await?;
     let direct = v.get("url").and_then(|u| u.as_str()).ok_or_else(|| "No audio".to_string())?;
     let filesize = v
         .get("filesize")
@@ -217,11 +282,20 @@ async fn download_to_file(client: &reqwest::Client, job: DownloadJob) -> Result<
                 req = req.header(k.as_str(), v.as_str());
             }
         }
-        // Ask for the resource size via Content-Range if the resolver didn't
-        // supply it. WebView treats an unbounded response as non-seekable.
-        let ranged = !full && (offset > 0 || total.is_none());
+        // Request the same short opening on a cold click as on a warmup.
+        // Continue in larger blocks so the decoder gets ahead of playback.
+        let ranged = !full;
         if ranged {
-            req = req.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+            let block = if offset < crate::playback::READY_BYTES {
+                crate::playback::PREFIX_SIZE as u64
+            } else {
+                2 * 1024 * 1024
+            };
+            let end = offset.saturating_add(block).min(total.unwrap_or(u64::MAX));
+            if end <= offset {
+                return Err("Invalid audio length".into());
+            }
+            req = req.header(reqwest::header::RANGE, format!("bytes={offset}-{}", end - 1));
         }
         let resp = match req.send().await {
             Ok(r) => r,

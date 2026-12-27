@@ -1,8 +1,8 @@
-# Stillwave 3.1.3 for Windows x64
+# Stillwave 3.1.4 for Windows x64
 
-- Stillwave preloads up to 192 KiB from the start of likely tracks, including the first search result. That lets playback begin while the rest downloads.
-- Interrupted transfers can reconnect at the last received byte. The player also handles servers that send the track in several smaller ranges or ignore a request to resume.
-- When a server sends the entire track again, Stillwave checks it against the portion already playing before joining the two.
-- The player asks for the track size when it is missing so seeking works during playback. Streams that provide no size at all need to finish downloading before playback starts.
+- The player can start from the bytes already buffered when you click during a download. It requests the next block from that position.
+- Stillwave starts its lookup helper when you open the app or use search. An unused helper closes after 30 seconds.
+- The second track starts buffering sooner. Scrolling and hovering help the player anticipate your next selection.
+- Shuffle prepares its next selection while the current track plays.
 
-A first play can still take time if the opening has not been buffered. Availability depends on the provider.
+Online tracks that have not been prepared can still take several seconds to start.

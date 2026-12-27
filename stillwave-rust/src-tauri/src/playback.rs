@@ -384,7 +384,7 @@ pub struct Playback {
 struct Inner {
     pending: HashMap<String, Pending>,
     active: HashMap<String, Arc<Transfer>>,
-    prefixes: HashMap<String, Bytes>,
+    prefixes: HashMap<String, Vec<u8>>,
 }
 
 impl Playback {
@@ -552,29 +552,25 @@ impl Playback {
         if !full && content_range.trim() != expected {
             return;
         }
-        let mut buf: Vec<u8> = Vec::with_capacity(PREFIX_SIZE);
+        // Publish each contiguous chunk under the same lock used by prepare.
+        // Clicking mid-transfer takes ownership of all bytes received so far.
         let mut stream = resp.bytes_stream();
-        while buf.len() < PREFIX_SIZE {
-            match stream.next().await {
-                Some(Ok(chunk)) => {
-                    let take = chunk.len().min(PREFIX_SIZE - buf.len());
-                    buf.extend_from_slice(&chunk[..take]);
-                }
-                _ => break,
+        while let Some(Ok(chunk)) = stream.next().await {
+            let mut inner = self.inner.lock().unwrap();
+            if !inner.pending.get(&id).is_some_and(|p| Arc::ptr_eq(&p.state, &state)) {
+                return;
             }
-        }
-        if buf.len() != PREFIX_SIZE ||
-            !(buf.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) || &buf[4..8] == b"ftyp") {
-            return;
-        }
-        let mut inner = self.inner.lock().unwrap();
-        let same = inner
-            .pending
-            .get(&id)
-            .map(|p| Arc::ptr_eq(&p.state, &state))
-            .unwrap_or(false);
-        if same {
-            inner.prefixes.insert(id, Bytes::from(buf));
+            let buf = inner.prefixes.entry(id.clone())
+                .or_insert_with(|| Vec::with_capacity(PREFIX_SIZE));
+            let take = chunk.len().min(PREFIX_SIZE - buf.len());
+            buf.extend_from_slice(&chunk[..take]);
+            if buf.len() >= 8 && !(buf.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) || &buf[4..8] == b"ftyp") {
+                inner.prefixes.remove(&id);
+                return;
+            }
+            if buf.len() == PREFIX_SIZE {
+                return;
+            }
         }
     }
 
@@ -615,7 +611,9 @@ impl Playback {
             return None;
         }
         let pending_state = inner.pending.remove(id).map(|p| p.state);
-        let prefix = inner.prefixes.remove(id);
+        let prefix = inner.prefixes.remove(id)
+            .filter(|buf| buf.len() >= READY_BYTES as usize)
+            .map(Bytes::from);
         let part = PathBuf::from(format!("{}.part", path.display()));
         let transfer = Arc::new(Transfer {
             id: id.to_string(),
@@ -653,7 +651,8 @@ impl Playback {
     }
 
     pub fn has_prefix(&self, id: &str) -> bool {
-        self.inner.lock().unwrap().prefixes.contains_key(id)
+        self.inner.lock().unwrap().prefixes.get(id)
+            .is_some_and(|buf| buf.len() >= READY_BYTES as usize)
     }
 
     pub fn transfer(&self, id: &str) -> Option<Arc<Transfer>> {
@@ -836,7 +835,7 @@ mod tests {
         }));
         let pb = Playback::new(dir.path().to_owned(), true, test_client(),
             ok_resolver("http://x", 300000), download);
-        pb.inner.lock().unwrap().prefixes.insert(id.into(), Bytes::from(vec![0; PREFIX_SIZE]));
+        pb.inner.lock().unwrap().prefixes.insert(id.into(), vec![0; PREFIX_SIZE]);
         let t = pb.prepare(id).await.unwrap();
         assert!(!t.wait_ready(Duration::from_millis(30)).await);
         assert!(t.wait_ready(Duration::from_secs(2)).await);
@@ -895,6 +894,51 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
         pb.prune();
         assert_eq!(pb.pending_len(), 0);
+    }
+
+    #[tokio::test]
+    async fn click_claims_incomplete_opening_without_redownloading_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/audio", listener.local_addr().unwrap());
+        let resolve: ResolveFn = Arc::new(move |_| {
+            let url = url.clone();
+            Box::pin(async move { Ok(Resolved { url, filesize: Some(300000), ..Default::default() }) })
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let pb = Playback::new(dir.path().into(), true, client.clone(), resolve,
+            crate::source::default_download(client));
+        let id = "abcDEF12345";
+        tokio::time::timeout(Duration::from_secs(5), async {
+            assert!(pb.warm(id, true).await);
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 2048];
+            sock.read(&mut buf).await.unwrap();
+            let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{}/300000\r\nContent-Length: {PREFIX_SIZE}\r\n\r\n", PREFIX_SIZE - 1);
+            sock.write_all(head.as_bytes()).await.unwrap();
+            let mut opening = vec![3; 32768];
+            opening[..4].copy_from_slice(&[0x1a, 0x45, 0xdf, 0xa3]);
+            sock.write_all(&opening).await.unwrap();
+            while !pb.has_prefix(id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let t = pb.prepare(id).await.unwrap();
+            assert!(t.wait_ready(Duration::from_secs(1)).await);
+            let claimed = t.received();
+            assert!((READY_BYTES..=32768).contains(&claimed));
+            let (mut tail, _) = listener.accept().await.unwrap();
+            let n = tail.read(&mut buf).await.unwrap();
+            assert!(String::from_utf8_lossy(&buf[..n]).to_lowercase()
+                .contains(&format!("range: bytes={claimed}-299999")));
+            let header = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {claimed}-299999/300000\r\nContent-Length: {}\r\n\r\n", 300000 - claimed);
+            tail.write_all(header.as_bytes()).await.unwrap();
+            tail.write_all(&vec![3; 300000 - claimed as usize]).await.unwrap();
+            while !t.is_done() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(pb.has_file(id));
+        }).await.unwrap();
     }
 
     #[tokio::test]

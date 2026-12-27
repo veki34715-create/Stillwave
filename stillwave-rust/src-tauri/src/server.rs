@@ -50,6 +50,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/import", post(import_api))
         .route("/api/match", post(match_api))
         .route("/api/presence", post(presence_api))
+        .route("/api/prime", get(prime_api))
         .route("/api/prepare/{id}", get(prepare_api))
         .route("/api/warm/{id}", get(warm_api))
         .route("/api/next/{id}", get(next_api))
@@ -797,6 +798,11 @@ async fn presence_api(State(st): State<Shared>, Json(body): Json<PresenceBody>) 
 }
 
 // ---------------------------------------------------------------- playback routes
+
+async fn prime_api() -> StatusCode {
+    crate::source::prime_resolver();
+    StatusCode::NO_CONTENT
+}
 
 // HTMLMediaElement hides HTTP errors. Return only a safe failure category,
  // never the provider URL, query parameters, or resolver output.

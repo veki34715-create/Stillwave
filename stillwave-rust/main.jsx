@@ -102,12 +102,18 @@ async function warm(t, buffer = false, urgent = false, metadata = false) {
     return false;
   }
 }
-let intent;
+let intent, lastPrime = 0;
+function primeSearch() {
+  if (Date.now() - lastPrime < 4000) return;
+  lastPrime = Date.now();
+  fetch("/api/prime", { priority: "low" }).catch(() => {});
+}
 function anticipate(t) {
   return {
+    "data-warm-id": t.local ? undefined : t.id,
     onMouseEnter: () => {
       clearTimeout(intent);
-      intent = setTimeout(() => warm(t, false, true), 300);
+      intent = setTimeout(() => warm(t, false, true), 120);
     },
     onMouseLeave: () => clearTimeout(intent),
     onFocus: () => warm(t, false, true),
@@ -812,10 +818,19 @@ function App({ user }) {
   effect(() => {
     audio.current.volume = vol;
   }, [vol]);
+  const shuffledNext = ref(null);
+  effect(() => {
+    shuffledNext.current = null;
+    if (!shuffle || queue.length < 2) return;
+    shuffledNext.current = {
+      queue, idx,
+      index: (idx + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length,
+    };
+  }, [queue, idx, shuffle]);
   effect(() => {
     if (partyControl.current && !partyControl.current.leader) return;
-    if (!playing || shuffle || repeat === 2) return;
-    const next = queue[idx + 1] || (repeat ? queue[0] : null);
+    if (!playing || repeat === 2) return;
+    const next = queue[shuffledNext.current?.index ?? idx + 1] || (repeat ? queue[0] : null);
     if (!has(offline.tracks, next)) warm(next, true);
   }, [playing, idx, queue, shuffle, repeat]);
   // Stage a short opening for the first visible choices, not an entire list.
@@ -825,18 +840,50 @@ function App({ user }) {
   const second = candidate?.id === choices[0]?.id ? choices[1] : choices[0];
   effect(() => {
     if (busy || failedTrack || partyControl.current) return;
-    function stageOpening(song) {
+    let active = true;
+    const retries = [];
+    async function stageOpening(song, attempts = 0) {
       if (!song || song.local || document.hidden || has(offline.tracks, song) ||
           partyControl.current || (playing && song.id === track?.id)) return;
-      warm(song);
+      if (!(await warm(song, false, true)) && active && attempts < 3)
+        retries.push(setTimeout(() => stageOpening(song, attempts + 1), 2000));
     }
-    const first = setTimeout(() => stageOpening(candidate), 120);
-    const later = setTimeout(() => stageOpening(second), 8000);
+    const first = setTimeout(() => stageOpening(candidate), 30);
+    const later = setTimeout(() => stageOpening(second), 450);
     return () => {
+      active = false;
+      retries.forEach(clearTimeout);
       clearTimeout(first);
       clearTimeout(later);
     };
   }, [candidate?.id, second?.id, busy, playing, failedTrack, track?.id]);
+  effect(() => {
+    const list = main.current;
+    if (!list || busy) return;
+    let timer;
+    function onScroll(event) {
+      const scroller = event.target;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (document.hidden || partyControl.current || !scroller.isConnected) return;
+        const bounds = scroller.getBoundingClientRect();
+        const top = bounds.top + (scroller === list ? 60 : 0);
+        for (const item of scroller.querySelectorAll("[data-warm-id]")) {
+          const box = item.getBoundingClientRect();
+          if (box.top < top || box.top >= bounds.bottom ||
+              box.left < bounds.left || box.left >= bounds.right) continue;
+          const t = { id: item.dataset.warmId };
+          if (!has(offline.tracks, t)) warm(t, false, true);
+          break;
+        }
+      }, 320);
+    }
+    list.addEventListener("scroll", onScroll, true);
+    return () => {
+      clearTimeout(timer);
+      list.removeEventListener("scroll", onScroll, true);
+    };
+  }, [busy, page, offline.tracks]);
   effect(() => () => cancelPreparation(), []);
 
   // The initial play promise has its own deadline. Once it resolves, a
@@ -1026,8 +1073,12 @@ function App({ user }) {
       return;
     }
     let n = idx + d;
-    if (shuffle && d > 0 && q.length > 1)
-      n = (idx + 1 + Math.floor(Math.random() * (q.length - 1))) % q.length;
+    if (shuffle && d > 0 && q.length > 1) {
+      const plan = shuffledNext.current;
+      n = plan?.queue === q && plan.idx === idx
+        ? plan.index
+        : (idx + 1 + Math.floor(Math.random() * (q.length - 1))) % q.length;
+    }
     if (auto && n >= q.length && !repeat) {
       if (prefs.autoplay && !track.local) {
         const seq = serial.current;
@@ -1168,6 +1219,7 @@ function App({ user }) {
         <article
           className={type}
           key={t.id + i}
+          {...(type === "song" ? anticipate(t) : {})}
           onContextMenu={(e) => {
             if (type === "song") {
               e.preventDefault();
@@ -1178,7 +1230,6 @@ function App({ user }) {
           <button
             className="art"
             data-playing={!!current && playing}
-            {...(type === "song" ? anticipate(t) : {})}
             onClick={open}
             aria-label={t.name}
           >
@@ -1881,8 +1932,12 @@ function App({ user }) {
             <Search />
             <input
               ref={search}
+              onFocus={primeSearch}
               value={query}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => {
+                primeSearch();
+                setQ(e.target.value);
+              }}
               placeholder="Search songs, artists, albums"
               maxLength="150"
             />
