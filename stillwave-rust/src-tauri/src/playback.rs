@@ -1,6 +1,6 @@
 //! Progressive shared audio cache (port of playback.py).
 //!
-//! Audio streams to the player while it downloads: the first 256 KiB are
+//! Audio streams to the player while it downloads: the first 192 KiB are
 //! prefetched as a "prefix" and playback starts after ~12 KiB are on disk.
 
 use bytes::Bytes;
@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::Notify;
 
-pub const PREFIX_SIZE: usize = 256 * 1024;
+pub const PREFIX_SIZE: usize = 192 * 1024;
 pub const MAX_PENDING: usize = 30;
 pub const PENDING_TTL: Duration = Duration::from_secs(1200);
 pub const READY_BYTES: u64 = 12288;
@@ -183,8 +183,7 @@ impl Transfer {
                 error = Some(e);
                 break;
             }
-            // A cached prefix alone cannot establish that the stream is playable.
-            // Publish bytes only after the downloader confirms forward progress.
+            // A prefix belongs to the first URL only. Never reuse it with a new source.
             let seed = if attempt == 0 { prefix.clone() } else { None };
             let me = Arc::clone(&self);
             let progress: Arc<dyn Fn(u64, Option<u64>) + Send + Sync> =
@@ -303,8 +302,10 @@ impl Transfer {
                 Some(rem) => (rem as usize).min(CHUNK),
                 None => CHUNK,
             };
-            // The downloader writes the accepted prefix to disk before reporting
-            // progress. A rejected or ignored Range must never leak stale bytes.
+            if t.is_done() && t.failure().is_some() {
+                let error = std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "Audio interrupted");
+                return Some((Err(error), (t, pos, Some(0), cached)));
+            }
             let data = loop {
                 let done = t.is_done();
                 let file = if done { &t.path } else { &t.part };
@@ -532,7 +533,10 @@ impl Playback {
             req = req.header(k.as_str(), v.as_str());
         }
         let Ok(resp) = req.send().await else { return };
-        if resp.status().as_u16() != 206 {
+        // Some providers ignore the initial Range. Read a bounded prefix
+        // only if the response still identifies the expected representation.
+        let full = resp.status().as_u16() == 200 && resp.content_length() == res.filesize;
+        if !full && resp.status().as_u16() != 206 {
             return;
         }
         let expected = res
@@ -545,7 +549,7 @@ impl Playback {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_string();
-        if content_range.trim() != expected {
+        if !full && content_range.trim() != expected {
             return;
         }
         let mut buf: Vec<u8> = Vec::with_capacity(PREFIX_SIZE);
@@ -559,7 +563,8 @@ impl Playback {
                 _ => break,
             }
         }
-        if buf.len() != PREFIX_SIZE {
+        if buf.len() != PREFIX_SIZE ||
+            !(buf.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) || &buf[4..8] == b"ftyp") {
             return;
         }
         let mut inner = self.inner.lock().unwrap();
@@ -894,8 +899,15 @@ mod tests {
 
     #[tokio::test]
     async fn prefix_is_prefetched_and_used_for_resume() {
-        static DATA: &[u8] = &[3u8; 300_000];
-        // Local HTTP server that answers a range request for the first 256 KiB.
+        static DATA: &[u8] = &{
+            let mut data = [3u8; 300_000];
+            data[0] = 0x1a;
+            data[1] = 0x45;
+            data[2] = 0xdf;
+            data[3] = 0xa3;
+            data
+        };
+        // Local HTTP server that answers a range request for the first 192 KiB.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let size = DATA.len();

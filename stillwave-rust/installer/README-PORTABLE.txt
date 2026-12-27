@@ -1,4 +1,4 @@
-Stillwave 3.1.2 - portable Windows x64
+Stillwave 3.1.3 - portable Windows x64
 ======================================
 
 Run Stillwave.exe from this folder. Keep yt-dlp.exe next to it; Stillwave uses

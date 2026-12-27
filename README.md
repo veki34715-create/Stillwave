@@ -1,4 +1,4 @@
-# Stillwave 3.1.2 for Windows
+# Stillwave 3.1.3 for Windows
 
 [Download the Windows x64 installer or portable ZIP](https://github.com/veki34715-create/Stillwave/releases/latest) · [Build from source](stillwave-rust/README.md) · [Changes](stillwave-rust/RELEASE-NOTES.md)
 

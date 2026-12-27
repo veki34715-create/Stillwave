@@ -346,7 +346,7 @@ async fn search_api(State(st): State<Shared>, q: Query<HashMap<String, String>>)
     };
     for s in songs.iter().take(1) {
         if let Some(id) = s["id"].as_str() {
-            st.playback.preload(id, false, true);
+            st.playback.preload(id, false, false);
         }
     }
     Json(json!({

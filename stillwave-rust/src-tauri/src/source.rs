@@ -73,7 +73,8 @@ pub async fn resolve_video(id: &str) -> Result<Resolved, String> {
     let url = format!("https://music.youtube.com/watch?v={id}");
     let args = [
         "--ignore-config",
-        "-J",
+        "--print",
+        "%(.{url,filesize,http_headers,available_at})j",
         "--no-warnings",
         "--no-playlist",
         "--skip-download",
@@ -121,89 +122,234 @@ pub fn default_download(client: reqwest::Client) -> DownloadFn {
     })
 }
 
-async fn download_to_file(client: &reqwest::Client, job: DownloadJob) -> Result<(), String> {
-    use std::io::Write;
-    if let Some(parent) = job.part.parent() {
-        let _ = std::fs::create_dir_all(parent);
+fn audio_range(value: &str, start: u64) -> Result<(u64, u64), String> {
+    let (span, size) = value.trim().strip_prefix("bytes ")
+        .and_then(|v| v.split_once('/')).ok_or("Missing audio range")?;
+    let (first, last) = span.split_once('-').ok_or("Missing audio offset")?;
+    let parse = |s: &str| s.parse::<u64>().map_err(|_| "Invalid audio range");
+    let (first, last, size) = (parse(first)?, parse(last)?, parse(size)?);
+    if first != start || last < first || last >= size {
+        return Err("Unexpected audio range".into());
     }
-    let mut have: u64 = 0;
-    if let Some(seed) = &job.seed {
-        std::fs::write(&job.part, seed).map_err(|e| e.to_string())?;
-        have = seed.len() as u64;
+    Ok((last + 1, size))
+}
+
+// If Range was ignored, compare the replay with the bytes already delivered
+// before accepting the tail. Never truncate an active player's file.
+async fn append_response(
+    response: reqwest::Response,
+    job: &DownloadJob,
+    start: u64,
+    have: &mut u64,
+    total: Option<u64>,
+    end: Option<u64>,
+) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let mut pos = start;
+    let mut compare = if pos < *have {
+        Some(std::fs::File::open(&job.part).map_err(|e| e.to_string())?)
     } else {
-        std::fs::write(&job.part, b"").map_err(|e| e.to_string())?;
-    }
-    let mut req = client.get(&job.url);
-    for (k, v) in &job.headers {
-        if k.eq_ignore_ascii_case("range") {
-            continue;
-        }
-        req = req.header(k.as_str(), v.as_str());
-    }
-    if have > 0 {
-        req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
-    }
-    let resp = req.send().await.map_err(|e| e.to_string())?;
-    let status = resp.status();
-    let mut total = job.total;
-    if have > 0 && status.as_u16() == 200 {
-        // Server ignored the range: start again from zero.
-        have = 0;
-        std::fs::write(&job.part, b"").map_err(|e| e.to_string())?;
-    } else if status.as_u16() == 206 {
-        let range = resp.headers().get(reqwest::header::CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("bytes "))
-            .and_then(|v| v.split_once('/'))
-            .ok_or("Missing audio range")?;
-        let size = range.1.parse::<u64>().map_err(|_| "Invalid audio size")?;
-        if size <= have || range.0 != format!("{have}-{}", size - 1) {
-            return Err("Unexpected audio range".into());
-        }
-        total = Some(size);
-    } else if status.as_u16() != 200 {
-        return Err(format!("audio status {status}"));
-    }
-    if status.as_u16() == 200 || total.is_none() {
-        if let Some(len) = resp.content_length() {
-            total = Some(have + len);
-        }
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(&job.part)
+        None
+    };
+    let mut file = std::fs::OpenOptions::new().append(true).open(&job.part)
         .map_err(|e| e.to_string())?;
-    let mut stream = resp.bytes_stream();
-    // A trickle of bytes can keep the socket read timeout alive indefinitely.
+    let mut stream = response.bytes_stream();
     let window = Duration::from_secs(8);
     let mut deadline = tokio::time::Instant::now() + window;
-    let mut checkpoint = have;
+    let mut checkpoint = pos;
     while let Some(chunk) = tokio::time::timeout_at(deadline, stream.next()).await
         .map_err(|_| "Audio transfer timed out")? {
-
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
-        have += chunk.len() as u64;
-        if have - checkpoint >= crate::playback::READY_BYTES {
-            checkpoint = have;
+        let chunk = chunk.map_err(|_| "Audio transfer interrupted")?;
+        if end.is_some_and(|limit| pos + chunk.len() as u64 > limit) {
+            return Err("Audio beyond range".into());
+        }
+        let skip = (*have - pos).min(chunk.len() as u64) as usize;
+        if let Some(reader) = compare.as_mut() {
+            let mut old = vec![0; skip];
+            reader.read_exact(&mut old).map_err(|e| e.to_string())?;
+            if old != chunk[..skip] {
+                return Err("Audio changed on resume".into());
+            }
+            if pos + skip as u64 == *have {
+                compare = None;
+            }
+        }
+        file.write_all(&chunk[skip..]).map_err(|e| e.to_string())?;
+        *have += (chunk.len() - skip) as u64;
+        pos += chunk.len() as u64;
+        if pos - checkpoint >= crate::playback::READY_BYTES {
+            checkpoint = pos;
             deadline = tokio::time::Instant::now() + window;
-            (job.progress)(have, total);
+            (job.progress)(*have, total);
         }
     }
-    file.flush().map_err(|e| e.to_string())?;
-    drop(file);
-    let len = std::fs::metadata(&job.part).map(|m| m.len()).unwrap_or(0);
-    if len == 0 {
-        return Err("No audio".to_string());
+    if end.is_some_and(|limit| limit != pos) || pos < *have {
+        return Err("Audio transfer interrupted".into());
     }
-    if let Some(expected) = total {
-        if len < expected {
-            return Err("Incomplete audio".to_string());
+    Ok(())
+}
+
+async fn download_to_file(client: &reqwest::Client, job: DownloadJob) -> Result<(), String> {
+    if let Some(parent) = job.part.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let seed = job.seed.as_deref().unwrap_or_default();
+    let mut have = seed.len() as u64;
+    let mut total = job.total;
+    std::fs::write(&job.part, seed).map_err(|e| e.to_string())?;
+    // Only the validated initial range for this exact resolved URL is supplied
+    // as a seed. Let the player read it during the next network round trip.
+    if have > 0 && total.is_some_and(|size| have < size) {
+        (job.progress)(have, total);
+    }
+    let mut retries = 0;
+    let mut full = false;
+    let mut requests = 0;
+    loop {
+        requests += 1;
+        if requests > 128 {
+            return Err("Too many partial responses".into());
         }
+        let offset = if full { 0 } else { have };
+        let mut req = client.get(&job.url);
+        for (k, v) in &job.headers {
+            if !k.eq_ignore_ascii_case("range") {
+                req = req.header(k.as_str(), v.as_str());
+            }
+        }
+        // Ask for the resource size via Content-Range if the resolver didn't
+        // supply it. WebView treats an unbounded response as non-seekable.
+        let ranged = !full && (offset > 0 || total.is_none());
+        if ranged {
+            req = req.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+        }
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(_) if have > 0 && retries < 2 => {
+                retries += 1;
+                continue;
+            }
+            Err(_) => return Err("Audio connection failed".into()),
+        };
+        let status = resp.status();
+        let (start, end, size) = match status.as_u16() {
+            200 => (0, resp.content_length().or(total), resp.content_length().or(total)),
+            206 => {
+                let value = resp.headers().get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok()).unwrap_or_default();
+                let (end, size) = audio_range(value, offset)?;
+                (offset, Some(end), Some(size))
+            }
+            416 if ranged => {
+                full = true;
+                continue;
+            }
+            500..=599 if have > 0 && retries < 2 => {
+                retries += 1;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            }
+            _ => return Err(format!("audio status {status}")),
+        };
+        if have > 0 && total.is_some() && size != total {
+            return Err("Audio size changed on resume".into());
+        }
+        total = size;
+        let before = have;
+        match append_response(resp, &job, start, &mut have, total, end).await {
+            Err(e) if have > 0 && retries < 2 && e.starts_with("Audio transfer") => {
+                retries += 1;
+                continue;
+            }
+            Err(e) => return Err(e),
+            Ok(()) => {}
+        }
+        if have == 0 || have == before {
+            return Err("No audio progress".into());
+        }
+        if total.is_none_or(|size| have == size) {
+            break;
+        }
+        (job.progress)(have, total);
     }
     std::fs::rename(&job.part, &job.path).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn bounded_ranges_require_matching_offsets() {
+        assert_eq!(audio_range("bytes 5-7/20", 5).unwrap(), (8, 20));
+        for invalid in ["bytes 6-7/20", "bytes 5-4/20", "bytes 5-20/20", "bytes */20"] {
+            assert!(audio_range(invalid, 5).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn ignored_range_must_match_the_opening_before_append() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/audio", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            for body in ["other", "audio"] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 2048];
+                sock.read(&mut buf).await.unwrap();
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n{body}");
+                sock.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build().unwrap();
+        let path = dir.path().join("song");
+        let job = || DownloadJob {
+            id: "test".into(), path: path.clone(), part: path.with_extension("part"),
+            url: url.clone(), headers: vec![], seed: Some(bytes::Bytes::from_static(b"au")),
+            total: Some(5), progress: Arc::new(|_, _| {}),
+        };
+        assert!(download_to_file(&client, job()).await.is_err());
+        assert!(!path.exists());
+        download_to_file(&client, job()).await.unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"audio");
+    }
+
+    #[tokio::test]
+    async fn initial_bytes_play_before_tail_and_resume_after_interruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/audio", listener.local_addr().unwrap());
+        let path = dir.path().join("song");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let job = DownloadJob {
+            id: "test".into(), path: path.clone(), part: path.with_extension("part"),
+            url, headers: vec![], seed: Some(bytes::Bytes::from_static(b"abc")),
+            total: Some(12), progress: Arc::new(move |n, _| { let _ = tx.send(n); }),
+        };
+        let task = tokio::spawn(async move {
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            download_to_file(&client, job).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            assert_eq!(rx.recv().await, Some(3));
+            assert_eq!(std::fs::read(path.with_extension("part")).unwrap(), b"abc");
+            for (offset, last, body) in [(3, 11, "def"), (6, 8, "ghi"), (9, 11, "jkl")] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 2048];
+                let n = sock.read(&mut buf).await.unwrap();
+                assert!(String::from_utf8_lossy(&buf[..n]).to_lowercase()
+                    .contains(&format!("range: bytes={offset}-")));
+                let len = last + 1 - offset;
+                let reply = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {offset}-{last}/12\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}");
+                sock.write_all(reply.as_bytes()).await.unwrap();
+            }
+            task.await.unwrap().unwrap();
+        }).await.unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"abcdefghijkl");
+    }
 }
 
 /// Fetch a public SoundCloud set as yt-dlp JSON shaped for `imports::soundcloud_set`.

@@ -818,14 +818,25 @@ function App({ user }) {
     const next = queue[idx + 1] || (repeat ? queue[0] : null);
     if (!has(offline.tracks, next)) warm(next, true);
   }, [playing, idx, queue, shuffle, repeat]);
-  // Resolve only the likely first choice. No audio is requested by this hint.
-  const candidate = data?.songs?.[0] || track;
+  // Stage a short opening for the first visible choices, not an entire list.
+  const choices = data?.songs || playlist?.songs ||
+    (page === "Liked Songs" ? likes : page === "Recently Played" ? recent : home.songs);
+  const candidate = page === "Home" && queue.length ? track : choices[0];
+  const second = candidate?.id === choices[0]?.id ? choices[1] : choices[0];
   effect(() => {
-    if (!candidate || candidate.local || busy || playing || failedTrack ||
-        has(offline.tracks, candidate) || partyControl.current) return;
-    const id = setTimeout(() => warm(candidate, false, false, true), 450);
-    return () => clearTimeout(id);
-  }, [candidate?.id, busy, playing, failedTrack]);
+    if (busy || failedTrack || partyControl.current) return;
+    function stageOpening(song) {
+      if (!song || song.local || document.hidden || has(offline.tracks, song) ||
+          partyControl.current || (playing && song.id === track?.id)) return;
+      warm(song);
+    }
+    const first = setTimeout(() => stageOpening(candidate), 120);
+    const later = setTimeout(() => stageOpening(second), 8000);
+    return () => {
+      clearTimeout(first);
+      clearTimeout(later);
+    };
+  }, [candidate?.id, second?.id, busy, playing, failedTrack, track?.id]);
   effect(() => () => cancelPreparation(), []);
 
   // The initial play promise has its own deadline. Once it resolves, a
