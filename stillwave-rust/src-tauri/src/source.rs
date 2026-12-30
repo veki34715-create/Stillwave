@@ -88,7 +88,7 @@ use std::time::Instant;
 use tokio::process::Child;
 
 static READY: Mutex<Option<(Instant, Child)>> = Mutex::new(None);
-const IDLE: Duration = Duration::from_secs(30);
+const IDLE: Duration = Duration::from_secs(8);
 
 /// Start at most one copy while the listener searches. No URL or network
 /// request is supplied until a track actually needs a lookup.

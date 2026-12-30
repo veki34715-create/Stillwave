@@ -4,6 +4,7 @@ import {
   Repeat2,
   CornerDownRight,
 } from "lucide-react";
+import TrackWindow from "./TrackWindow.jsx";
 import { useOffline } from "./offline.js";
 import { Download, FolderOpen } from "lucide-react";
 import { useScore } from "./useScore.js";
@@ -1262,8 +1263,10 @@ function App({ user }) {
     });
   }
   function rows(arr, q = false) {
-    return arr?.length ? (
-      arr.map((t, i) => (
+    if (!arr?.length) return <p>No songs here yet.</p>;
+    const render = (i) => {
+      const t = arr[i];
+      return (
         <div
           className="row"
           {...anticipate(t)}
@@ -1317,10 +1320,11 @@ function App({ user }) {
             more(t)
           )}
         </div>
-      ))
-    ) : (
-      <p>No songs here yet.</p>
-    );
+      );
+    };
+    return arr.length > 100
+      ? <TrackWindow count={arr.length} render={render} />
+      : arr.map((_,i)=>render(i));
   }
   const playBtn = (arr) => (
     <button

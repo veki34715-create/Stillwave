@@ -1,10 +1,12 @@
-# Stillwave 3.1.4 for Windows
+# Stillwave 3.1.5 for Windows
 
 [Download the Windows x64 installer or portable ZIP](https://github.com/veki34715-create/Stillwave/releases/latest) · [Build from source](stillwave-rust/README.md) · [Changes](stillwave-rust/RELEASE-NOTES.md)
 
 Stillwave is a desktop music player with optional accounts. It uses Rust and Tauri 2 for the desktop shell, local service, catalog, imports and audio delivery. The React interface runs in Microsoft Edge WebView2. Keep the bundled yt-dlp.exe beside Stillwave.exe.
 
 ![Stillwave home](docs/home.png)
+
+See [memory measurements](stillwave-rust/MEMORY.md) for a comparison of large libraries and minimized playback with version 3.1.4.
 
 ## Listening
 

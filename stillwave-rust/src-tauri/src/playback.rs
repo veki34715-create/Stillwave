@@ -15,6 +15,8 @@ use tokio::sync::Notify;
 
 pub const PREFIX_SIZE: usize = 192 * 1024;
 pub const MAX_PENDING: usize = 30;
+// URL metadata is cheap. Keep a separate, smaller budget for audio openings.
+const MAX_PREFIXES: usize = 6;
 pub const PENDING_TTL: Duration = Duration::from_secs(1200);
 pub const READY_BYTES: u64 = 12288;
 const CHUNK: usize = 131072;
@@ -559,6 +561,14 @@ impl Playback {
             let mut inner = self.inner.lock().unwrap();
             if !inner.pending.get(&id).is_some_and(|p| Arc::ptr_eq(&p.state, &state)) {
                 return;
+            }
+            if !inner.prefixes.contains_key(&id) && inner.prefixes.len() >= MAX_PREFIXES {
+                let oldest = inner.prefixes.keys()
+                    .min_by_key(|key| inner.pending.get(*key).map(|p| p.stamp))
+                    .cloned();
+                if let Some(oldest) = oldest {
+                    inner.prefixes.remove(&oldest);
+                }
             }
             let buf = inner.prefixes.entry(id.clone())
                 .or_insert_with(|| Vec::with_capacity(PREFIX_SIZE));

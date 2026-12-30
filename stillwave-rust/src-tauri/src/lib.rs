@@ -44,6 +44,7 @@ struct Shell {
     island_placed: AtomicBool,
     island_visible: AtomicBool,
     island_pending: AtomicBool,
+    low_memory: AtomicBool,
     island_worker: tokio::sync::Mutex<()>,
 }
 
@@ -169,7 +170,7 @@ fn place_island(app: &AppHandle) {
 /// WebView2 flags shared by every Stillwave window: the wry defaults plus a
 /// capped JS heap so the renderer collects garbage early instead of growing,
 /// and no Chromium background services (updates, telemetry) while idle.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --disable-background-networking --js-flags=--max-old-space-size=192";
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --disable-background-networking --js-flags=\"--optimize-for-size --max-old-space-size=192\"";
 
 fn island_wanted(app: &AppHandle) -> Option<Value> {
     let shell = app.state::<Shell>();
@@ -206,7 +207,7 @@ fn build_island(app: &AppHandle, port: u16, key: &str, webview_data: Option<&Pat
         .initialization_script(&script)
         .on_page_load(move |_window, _payload| reveal_island(&handle));
     if let Some(dir) = webview_data {
-        builder = builder.data_directory(dir.join("island"));
+        builder = builder.data_directory(dir.join("main"));
     }
     let island = builder.build()?;
     let a = app.clone();
@@ -234,8 +235,39 @@ fn reveal_island(app: &AppHandle) {
     }
 }
 
+// Reduce the hidden renderer's working set without suspending playback,
+// party synchronization, timers or the native control bridge.
+#[cfg(windows)]
+fn memory_target(main: &tauri::WebviewWindow, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+    let _ = main.with_webview(move |webview| {
+        // SAFETY: Tauri runs this callback on the controller's STA thread.
+        // QueryInterface lets older runtimes without this API keep working.
+        unsafe {
+            if let Ok(core) = webview.controller().CoreWebView2() {
+                if let Ok(v19) = core.cast::<ICoreWebView2_19>() {
+                    let level = if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW }
+                        else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+                    let _ = v19.SetMemoryUsageTargetLevel(level);
+                }
+            }
+        }
+    });
+}
+
 fn reconcile_island(app: &AppHandle) {
     let shell = app.state::<Shell>();
+    if let Some(main) = app.get_webview_window("main") {
+        let minimized = main.is_minimized().unwrap_or(false);
+        if shell.low_memory.swap(minimized, Ordering::SeqCst) != minimized {
+            #[cfg(windows)]
+            memory_target(&main, minimized);
+        }
+    }
     match island_wanted(app) {
         Some(payload) => {
             if let Some(island) = app.get_webview_window("island") {
@@ -554,6 +586,7 @@ pub fn run() {
         island_placed: AtomicBool::new(false),
         island_visible: AtomicBool::new(false),
         island_pending: AtomicBool::new(false),
+        low_memory: AtomicBool::new(false),
         island_worker: tokio::sync::Mutex::new(()),
     };
     let _ = shell.port;

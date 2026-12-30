@@ -13,6 +13,7 @@ export function Cover({ item }) {
   useEffect(() => set(0), [item.id, item.img]);
   return (
     <img
+      loading="lazy" decoding="async"
       alt=""
       style={{
         "--artHue":
